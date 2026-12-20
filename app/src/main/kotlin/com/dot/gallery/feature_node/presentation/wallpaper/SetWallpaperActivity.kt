@@ -4,6 +4,7 @@
  */
 package com.dot.gallery.feature_node.presentation.wallpaper
 
+import android.app.ComponentCaller
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
@@ -12,35 +13,56 @@ import androidx.activity.ComponentActivity
 import com.dot.gallery.R
 
 /**
- * This is a dummy activity that redirects the Intent action ATTACH_DATA
- * to the system's CROP_AND_SET_WALLPAPER
+ * Redirects an authorized [Intent.ACTION_ATTACH_DATA] request to the system wallpaper picker.
  */
 class SetWallpaperActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleSetWallpaperIntent(
+            requestIntent = intent,
+            caller = initialCaller,
+        )
+    }
 
-        // Image uri received via intent
-        val imageUri = intent.data
-
-        if (imageUri != null) {
-            // Launch the system CROP_AND_SET_WALLPAPER app
-            val launchIntent = Intent("android.service.wallpaper.CROP_AND_SET_WALLPAPER").apply {
-                addCategory(Intent.CATEGORY_DEFAULT)
-                setDataAndType(imageUri, "image/*")
-                putExtra("mimeType", "image/*")
-                // Make sure uri permission is granted
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            try {
-                startActivity(launchIntent)
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this, getString(R.string.set_wallpaper_error), Toast.LENGTH_SHORT).show()
-            }
+    internal fun handleSetWallpaperIntent(
+        requestIntent: Intent?,
+        caller: ComponentCaller,
+        authorizeRequest: AuthorizeSetWallpaperRequest = AuthorizeSetWallpaperRequest(),
+        resolveWallpaperCropIntent: ResolveWallpaperCropIntent = ResolveWallpaperCropIntent(this),
+        launchActivity: (Intent) -> Unit = ::startActivity,
+    ) {
+        val imageUri = authorizeRequest(
+            intent = requestIntent,
+            caller = caller,
+        )
+        if (imageUri == null) {
+            finish()
+            return
         }
-        // Just finish the activity after launching the intent
-        // as there's no need of its existence
+
+        val launchIntent = resolveWallpaperCropIntent(imageUri = imageUri)
+        if (launchIntent == null) {
+            showWallpaperError()
+            finish()
+            return
+        }
+
+        try {
+            launchActivity(launchIntent)
+        } catch (_: ActivityNotFoundException) {
+            showWallpaperError()
+        } catch (_: SecurityException) {
+            showWallpaperError()
+        }
         finish()
     }
 
+    private fun showWallpaperError() {
+        Toast.makeText(
+            this,
+            getString(R.string.set_wallpaper_error),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
 }
