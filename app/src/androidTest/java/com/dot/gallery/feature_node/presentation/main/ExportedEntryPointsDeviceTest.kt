@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
@@ -14,8 +15,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.dot.gallery.BuildConfig
 import com.dot.gallery.feature_node.presentation.edit.EditActivity
 import com.dot.gallery.feature_node.presentation.standalone.StandaloneActivity
+import com.dot.gallery.feature_node.presentation.wallpaper.SetWallpaperActivity
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -98,6 +101,25 @@ internal class ExportedEntryPointsDeviceTest {
         assertTrue(isRejected(activityClass = StandaloneActivity::class.java, uri = privateFile))
     }
 
+    @Test
+    fun wallpaper_readableMedia_isForwarded() {
+        assertEquals(1, countForwardedWallpapers(uri = mediaUri))
+    }
+
+    @Test
+    fun wallpaper_ownProviderUri_isNotForwarded() {
+        OWN_PROVIDER_URIS.forEach { uri ->
+            assertEquals("$uri", 0, countForwardedWallpapers(uri = uri))
+        }
+    }
+
+    @Test
+    fun wallpaper_thumbnailWithIdOfPhoto_isNotForwarded() {
+        getThumbnailUris().forEach { uri ->
+            assertEquals("$uri", 0, countForwardedWallpapers(uri = uri))
+        }
+    }
+
     private fun getThumbnailUris(): List<Uri> {
         val id = ContentUris.parseId(mediaUri)
 
@@ -119,6 +141,37 @@ internal class ExportedEntryPointsDeviceTest {
             return activity.isFinishing || activity.isDestroyed
         } finally {
             instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    /** Counts outgoing cropper launches and blocks them, so that no wallpaper ui opens. */
+    private fun countForwardedWallpapers(uri: Uri): Int {
+        val wallpaperMonitor = instrumentation.addMonitor(
+            SetWallpaperActivity::class.java.name,
+            null,
+            false,
+        )
+        val forwardedIntents = CopyOnWriteArrayList<Intent>()
+        val cropperMonitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult {
+                forwardedIntents.add(intent)
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(cropperMonitor)
+
+        try {
+            startFromShell(activityClass = SetWallpaperActivity::class.java, uri = uri)
+            assertNotNull(wallpaperMonitor.waitForActivityWithTimeout(TIMEOUT_MILLIS))
+            instrumentation.waitForIdleSync()
+            forwardedIntents.forEach { intent ->
+                assertTrue("$intent", intent.`package` != null || intent.component != null)
+            }
+
+            return forwardedIntents.size
+        } finally {
+            instrumentation.removeMonitor(cropperMonitor)
+            instrumentation.removeMonitor(wallpaperMonitor)
         }
     }
 
