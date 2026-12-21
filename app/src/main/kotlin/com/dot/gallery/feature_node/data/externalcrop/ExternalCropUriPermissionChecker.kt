@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Environment
 import android.os.Process
 import android.provider.MediaStore
+import com.dot.gallery.core.util.hasContentUriPermission
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
@@ -156,13 +157,7 @@ internal class ComponentCallerExternalCropUriPermissionChecker @Inject construct
             return true
         }
 
-        return try {
-            caller.checkContentUriPermission(uri, modeFlags) == PackageManager.PERMISSION_GRANTED
-        } catch (_: IllegalArgumentException) {
-            false
-        } catch (_: SecurityException) {
-            false
-        }
+        return caller.hasContentUriPermission(uri = uri, modeFlags = modeFlags)
     }
 
     private fun canReadExternalImages(caller: ComponentCaller): Boolean {
