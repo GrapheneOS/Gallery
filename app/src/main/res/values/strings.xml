@@ -826,6 +826,7 @@
     <string name="help_cat_selection_actions">Selection &amp; batch actions</string>
     <string name="help_cat_accessibility">Accessibility &amp; advanced</string>
 
+    <string name="open_file_failed" tools:ignore="MissingTranslation">Couldn’t open this file</string>
     <string name="image_load_failed" tools:ignore="MissingTranslation">Couldn’t load this image</string>
     <string name="retry" tools:ignore="MissingTranslation">Retry</string>
     <string name="ai_media_analysis" tools:ignore="MissingTranslation">AI media analysis</string>

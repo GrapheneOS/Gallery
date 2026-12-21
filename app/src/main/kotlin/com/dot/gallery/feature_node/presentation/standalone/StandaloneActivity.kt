@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dot.gallery.R
 import com.dot.gallery.core.DefaultEventHandler
 import com.dot.gallery.core.MediaDistributor
 import com.dot.gallery.core.MediaHandler
@@ -35,6 +37,7 @@ import com.dot.gallery.core.MediaSelector
 import com.dot.gallery.core.Settings.Misc.rememberAllowBlur
 import com.dot.gallery.core.util.SetupMediaProviders
 import com.dot.gallery.core.util.enforceSecureMode
+import com.dot.gallery.core.util.isViewableExternalUri
 import com.dot.gallery.feature_node.domain.model.UIEvent
 import com.dot.gallery.feature_node.domain.util.EventHandler
 import com.dot.gallery.feature_node.presentation.mediaview.MediaViewScreenRoute
@@ -75,10 +78,19 @@ class StandaloneActivity : AppCompatActivity() {
             finish()
             return
         }
+
+        val isReview = isReviewAction(reviewIntent = intent)
+        val suppliedUris = getReviewUris(reviewIntent = intent)
+        val uriList = suppliedUris.filter(::isViewableExternalUri)
+
+        if (suppliedUris.isNotEmpty() && uriList.isEmpty()) {
+            Toast.makeText(this, getString(R.string.open_file_failed), Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+
         WindowCompat.setDecorFitsSystemWindows(window, false)
         enableEdgeToEdge()
-        val isReview = isReviewAction(reviewIntent = intent)
-        val uriList = getReviewUris(reviewIntent = intent)
         setContent {
             GalleryTheme {
                 val allowBlur by rememberAllowBlur()
