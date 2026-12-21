@@ -8,11 +8,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Process
+import androidx.core.content.FileProvider
+import com.dot.gallery.BuildConfig
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,6 +87,25 @@ internal class EditEntryPointTest {
         assertEquals(IMAGE_URI, startedIntent.data)
     }
 
+    @Test
+    fun fileProvider_fileInShareDirectory_returnsUri() {
+        val sharedFile = File(application.cacheDir, "share/image.jpg")
+
+        assertEquals(
+            BuildConfig.CONTENT_AUTHORITY,
+            getFileProviderUri(file = sharedFile).authority,
+        )
+    }
+
+    @Test
+    fun fileProvider_fileOutsideShareDirectory_throws() {
+        val privateFile = File(application.cacheDir, "motion_photo_1.mp4")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            getFileProviderUri(file = privateFile)
+        }
+    }
+
     /** The activity is not created, because that needs the Hilt application. */
     private fun createEditor(
         permission: Int,
@@ -97,6 +120,10 @@ internal class EditEntryPointTest {
         every { activity.initialCaller } returns caller
 
         return activity
+    }
+
+    private fun getFileProviderUri(file: File): Uri {
+        return FileProvider.getUriForFile(application, BuildConfig.CONTENT_AUTHORITY, file)
     }
 
     private fun isExported(activityClass: Class<*>): Boolean {
