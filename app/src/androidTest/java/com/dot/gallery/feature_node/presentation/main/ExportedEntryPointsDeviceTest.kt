@@ -2,6 +2,7 @@ package com.dot.gallery.feature_node.presentation.main
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -11,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dot.gallery.BuildConfig
+import com.dot.gallery.feature_node.presentation.edit.EditActivity
 import com.dot.gallery.feature_node.presentation.standalone.StandaloneActivity
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
@@ -50,6 +52,31 @@ internal class ExportedEntryPointsDeviceTest {
     }
 
     @Test
+    fun editor_readableMedia_opens() {
+        assertFalse(isRejected(activityClass = EditActivity::class.java, uri = mediaUri))
+    }
+
+    @Test
+    fun editor_ownProviderUri_isRejected() {
+        OWN_PROVIDER_URIS.forEach { uri ->
+            assertTrue("$uri", isRejected(activityClass = EditActivity::class.java, uri = uri))
+        }
+    }
+
+    @Test
+    fun editor_missingUri_isRejected() {
+        assertTrue(isRejected(activityClass = EditActivity::class.java, uri = null))
+    }
+
+    /** The shell can read any of these, so only our own check of the table can refuse them. */
+    @Test
+    fun editor_thumbnailWithIdOfPhoto_isRejected() {
+        getThumbnailUris().forEach { uri ->
+            assertTrue("$uri", isRejected(activityClass = EditActivity::class.java, uri = uri))
+        }
+    }
+
+    @Test
     fun viewer_readableMedia_opens() {
         assertFalse(isRejected(activityClass = StandaloneActivity::class.java, uri = mediaUri))
     }
@@ -71,7 +98,15 @@ internal class ExportedEntryPointsDeviceTest {
         assertTrue(isRejected(activityClass = StandaloneActivity::class.java, uri = privateFile))
     }
 
-    private fun isRejected(activityClass: Class<out Activity>, uri: Uri): Boolean {
+    private fun getThumbnailUris(): List<Uri> {
+        val id = ContentUris.parseId(mediaUri)
+
+        return listOf("images/thumbnails", "video/thumbnails", "audio/albumart").map { table ->
+            Uri.parse("content://media/external/$table/$id")
+        }
+    }
+
+    private fun isRejected(activityClass: Class<out Activity>, uri: Uri?): Boolean {
         val monitor = instrumentation.addMonitor(activityClass.name, null, false)
 
         try {
@@ -87,9 +122,10 @@ internal class ExportedEntryPointsDeviceTest {
         }
     }
 
-    private fun startFromShell(activityClass: Class<out Activity>, uri: Uri) {
+    private fun startFromShell(activityClass: Class<out Activity>, uri: Uri?) {
+        val dataArgument = uri?.let { "-d $uri" }.orEmpty()
         val command = "am start -W -n ${context.packageName}/${activityClass.name} " +
-                "-a android.intent.action.VIEW -d $uri -t image/png --grant-read-uri-permission"
+                "-a android.intent.action.VIEW $dataArgument -t image/png --grant-read-uri-permission"
         instrumentation.uiAutomation.executeShellCommand(command).use { output ->
             ParcelFileDescriptor.AutoCloseInputStream(output).readBytes()
         }

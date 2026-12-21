@@ -4,9 +4,9 @@ import android.app.ComponentCaller
 import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
+import com.dot.gallery.core.util.hasContentUriPermission
 import com.dot.gallery.feature_node.data.model.securereview.AuthorizedSecureReviewRequest
 import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
@@ -97,15 +97,9 @@ internal class AuthorizeSecureReviewRequestImpl @Inject constructor() :
     }
 
     private fun canCallerReadUri(caller: ComponentCaller, uri: Uri): Boolean {
-        return try {
-            caller.checkContentUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            ) == PackageManager.PERMISSION_GRANTED
-        } catch (_: IllegalArgumentException) {
-            false
-        } catch (_: SecurityException) {
-            false
-        }
+        return caller.hasContentUriPermission(
+            uri = uri,
+            modeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
     }
 }

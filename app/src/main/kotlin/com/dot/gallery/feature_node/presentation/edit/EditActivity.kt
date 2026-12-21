@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -20,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dot.gallery.R
+import com.dot.gallery.core.util.canUseCallerDataUri
 import com.dot.gallery.core.util.enforceSecureMode
 import com.dot.gallery.feature_node.presentation.edit.adjustments.Crop
 import com.dot.gallery.feature_node.presentation.mediaview.components.media.ImageLoadFailure
@@ -38,6 +41,15 @@ class EditActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enforceSecureMode()
+
+        val sourceUri = intent.data
+
+        if (sourceUri == null || !isSourceAllowed()) {
+            Toast.makeText(this, getString(R.string.open_file_failed), Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             GalleryTheme(
@@ -64,18 +76,17 @@ class EditActivity : ComponentActivity() {
                     }
                     val viewModel = hiltViewModel<EditViewModel>()
 
-                    LaunchedEffect(intent.data) {
-                        intent.data?.let {
-                            viewModel.setSourceData(this@EditActivity, it)
-                        }
+                    LaunchedEffect(sourceUri) {
+                        viewModel.setSourceData(context = this@EditActivity, uri = sourceUri)
                     }
                     val loadFailed by viewModel.loadFailed.collectAsStateWithLifecycle()
                     if (loadFailed) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             ImageLoadFailure(onRetry = {
-                                intent.data?.let { uri ->
-                                    viewModel.setSourceData(context = this@EditActivity, uri = uri)
-                                }
+                                viewModel.setSourceData(
+                                    context = this@EditActivity,
+                                    uri = sourceUri,
+                                )
                             })
                         }
                         return@CompositionLocalProvider
@@ -177,6 +188,14 @@ class EditActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    internal fun isSourceAllowed(): Boolean {
+        return canUseCallerDataUri(
+            context = this,
+            launchIntent = intent,
+            caller = initialCaller,
+        )
     }
 
     companion object {
