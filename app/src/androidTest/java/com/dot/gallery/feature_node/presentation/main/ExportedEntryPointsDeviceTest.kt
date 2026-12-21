@@ -1,0 +1,105 @@
+package com.dot.gallery.feature_node.presentation.main
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.dot.gallery.BuildConfig
+import com.dot.gallery.feature_node.presentation.standalone.StandaloneActivity
+import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Starts our exported activities from the shell, which is another uid, as a foreign app would. */
+@RunWith(AndroidJUnit4::class)
+internal class ExportedEntryPointsDeviceTest {
+
+    private val instrumentation: Instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val startedActivities = CopyOnWriteArrayList<Activity>()
+    private lateinit var mediaUri: Uri
+
+    @Before
+    fun setUp() {
+        mediaUri = requireNotNull(
+            context.contentResolver.insert(
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, "EntryPoint-${System.nanoTime()}.png")
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                },
+            ),
+        )
+    }
+
+    @After
+    fun tearDown() {
+        instrumentation.runOnMainSync { startedActivities.forEach(Activity::finish) }
+        context.contentResolver.delete(mediaUri, null, null)
+    }
+
+    @Test
+    fun viewer_readableMedia_opens() {
+        assertFalse(isRejected(activityClass = StandaloneActivity::class.java, uri = mediaUri))
+    }
+
+    @Test
+    fun viewer_ownProviderUri_isRejected() {
+        OWN_PROVIDER_URIS.forEach { uri ->
+            assertTrue(
+                "$uri",
+                isRejected(activityClass = StandaloneActivity::class.java, uri = uri),
+            )
+        }
+    }
+
+    @Test
+    fun viewer_privateFile_isRejected() {
+        val privateFile = Uri.fromFile(context.cacheDir.resolve("image.png"))
+
+        assertTrue(isRejected(activityClass = StandaloneActivity::class.java, uri = privateFile))
+    }
+
+    private fun isRejected(activityClass: Class<out Activity>, uri: Uri): Boolean {
+        val monitor = instrumentation.addMonitor(activityClass.name, null, false)
+
+        try {
+            startFromShell(activityClass = activityClass, uri = uri)
+            val activity = monitor.waitForActivityWithTimeout(TIMEOUT_MILLIS)
+            assertNotNull("${activityClass.simpleName} did not start for $uri", activity)
+            startedActivities.add(activity)
+            instrumentation.waitForIdleSync()
+
+            return activity.isFinishing || activity.isDestroyed
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    private fun startFromShell(activityClass: Class<out Activity>, uri: Uri) {
+        val command = "am start -W -n ${context.packageName}/${activityClass.name} " +
+                "-a android.intent.action.VIEW -d $uri -t image/png --grant-read-uri-permission"
+        instrumentation.uiAutomation.executeShellCommand(command).use { output ->
+            ParcelFileDescriptor.AutoCloseInputStream(output).readBytes()
+        }
+    }
+
+    private companion object {
+        const val TIMEOUT_MILLIS = 10_000L
+        val OWN_PROVIDER_URIS = listOf(
+            "content://${BuildConfig.CONTENT_AUTHORITY}/shared_files/image.png",
+            "content://0@${BuildConfig.CONTENT_AUTHORITY}/shared_files/image.png",
+        ).map(Uri::parse)
+    }
+}
