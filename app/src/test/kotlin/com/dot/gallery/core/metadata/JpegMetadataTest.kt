@@ -1,0 +1,324 @@
+package com.dot.gallery.core.metadata
+
+import com.drew.metadata.exif.ExifIFD0Directory
+import com.drew.metadata.exif.ExifSubIFDDirectory
+import com.drew.metadata.exif.GpsDirectory
+import java.io.IOException
+import java.nio.ByteBuffer
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+internal class JpegMetadataTest {
+
+    @Test
+    fun removeAll_everyKindOfMetadata_leavesOrientationAndColourProfile() {
+        val profile = jpegSegment(marker = 0xE2, payload = "ICC_PROFILE\u0000\u0001\u0001colours".toByteArray())
+        val adobe = jpegSegment(marker = 0xEE, payload = "Adobe".toByteArray() + ByteArray(7))
+        val source = jpeg(
+            exifSegment(tiff = privateExif()),
+            xmpSegment(packet = xmp(properties = XMP_AUTHOR + XMP_PLACE)),
+            photoshopSegment(iptcDataset(number = 120, text = AUTHOR)),
+            profile,
+            jpegSegment(marker = 0xE5, payload = "vendor $AUTHOR".toByteArray()),
+            adobe,
+            jpegSegment(marker = 0xFE, payload = "comment by $AUTHOR".toByteArray()),
+        ) + "vendor trailer $AUTHOR".toByteArray()
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+
+        assertArrayEquals(jpeg(exifSegment(tiff = orientationExif), profile, adobe), cleaned)
+    }
+
+    @Test
+    fun removeAll_jfifThumbnail_keepsHeaderWithoutThumbnail() {
+        val header = "JFIF\u0000".toByteArray() + byteArrayOf(1, 2, 1, 0, 72, 0, 72)
+        val source = jpeg(
+            jpegSegment(marker = 0xE0, payload = header + byteArrayOf(1, 1, 9, 9, 9)),
+            jpegSegment(marker = 0xE0, payload = "JFXX\u0000thumbnail".toByteArray()),
+        )
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+
+        assertArrayEquals(
+            jpeg(jpegSegment(marker = 0xE0, payload = header + byteArrayOf(0, 0))),
+            cleaned,
+        )
+    }
+
+    @Test
+    fun removeLocation_placeInEveryBlock_keepsOnlyOtherMetadata() {
+        val source = jpeg(
+            exifSegment(tiff = privateExif()),
+            xmpSegment(packet = xmp(properties = XMP_AUTHOR + XMP_PLACE)),
+            photoshopSegment(
+                iptcDataset(number = 90, text = PLACE) + iptcDataset(number = 80, text = AUTHOR),
+            ),
+        )
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.LOCATION)
+
+        val directories = readDirectories(image = cleaned)
+        assertFalse(cleaned.contains(text = PLACE))
+        assertTrue(directories.none { it is GpsDirectory })
+        assertEquals(
+            listOf("Canon", AUTHOR, "2024:05:06 07:08:09", "serial of $AUTHOR"),
+            listOf(
+                directories.filterIsInstance<ExifIFD0Directory>().single().getString(0x010F),
+                directories.filterIsInstance<ExifIFD0Directory>().single().getString(0x013B),
+                directories.filterIsInstance<ExifSubIFDDirectory>().single().getString(0x9003),
+                directories.filterIsInstance<ExifSubIFDDirectory>().single().getString(0xA431),
+            ),
+        )
+        assertTrue(cleaned.contains(text = "<dc:source>$AUTHOR") || cleaned.contains(text = "dc:source=\"$AUTHOR"))
+        assertTrue(cleaned.contains(text = String(iptcDataset(number = 80, text = AUTHOR))))
+    }
+
+    @Test
+    fun removeLocation_nothingAboutPlace_returnsSameBytes() {
+        val source = jpeg(
+            xmpSegment(packet = xmp(properties = XMP_AUTHOR)),
+            photoshopSegment(iptcDataset(number = 80, text = AUTHOR)),
+            jpegSegment(marker = 0xFE, payload = "comment".toByteArray()),
+        )
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.LOCATION)
+
+        assertArrayEquals(source, cleaned)
+    }
+
+    @Test
+    fun removeLocation_placeSplitBetweenExtendedXmpSegments_dropsAllOfThem() {
+        val packet = xmp(properties = XMP_AUTHOR + XMP_PLACE)
+        val source = jpeg(*extendedXmpSegments(packet = packet, splitAt = packet.positionOf(text = PLACE) + 3))
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.LOCATION)
+
+        assertArrayEquals(jpeg(), cleaned)
+    }
+
+    @Test
+    fun removeLocation_extendedXmpWithoutPlace_keepsIt() {
+        val source = jpeg(*extendedXmpSegments(packet = xmp(properties = XMP_AUTHOR), splitAt = 100))
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.LOCATION)
+
+        assertArrayEquals(source, cleaned)
+    }
+
+    @Test
+    fun removeAll_secondImage_isCleanedAndStillFoundByDirectory() {
+        val secondImage = jpeg(exifSegment(tiff = privateExif()), xmpSegment(packet = xmp(properties = XMP_AUTHOR)))
+        val source = jpegWithSecondImage(secondImage = secondImage)
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+
+        val directoryStart = cleaned.positionOf(text = "MPF\u0000") + 4
+        val directory = ByteBuffer.wrap(cleaned)
+        val firstImageBytes = directory.getInt(directoryStart + ENTRIES_OFFSET + 4)
+        val secondImageStart = directoryStart + directory.getInt(directoryStart + ENTRIES_OFFSET + 24)
+        assertFalse(cleaned.contains(text = AUTHOR))
+        assertEquals(cleaned.size - secondImage.size, secondImageStart)
+        assertEquals(secondImageStart, firstImageBytes)
+        assertArrayEquals(
+            byteArrayOf(-1, 0xD8.toByte()),
+            cleaned.copyOfRange(fromIndex = secondImageStart, toIndex = secondImageStart + 2),
+        )
+        assertArrayEquals(jpegPicture, cleaned.takeLast(jpegPicture.size).toByteArray())
+    }
+
+    @Test
+    fun removeAll_motionPhoto_keepsVideoSamplesAtSameDistanceFromEnd() {
+        val samples = mp4Box(type = "mdat", payload = "video samples".toByteArray())
+        val video = motionVideo(trackFormat = "avc1", samples = samples)
+        val source = jpeg(exifSegment(tiff = privateExif())) + "padding".toByteArray() + video
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+
+        val cleanedVideo = cleaned.takeLast(video.size).toByteArray()
+        assertFalse(cleaned.contains(text = PLACE))
+        assertFalse(cleaned.contains(text = "padding"))
+        assertEquals(4, cleanedVideo.positionOf(text = "ftyp"))
+        assertEquals(video.positionOf(text = "avc1"), cleanedVideo.positionOf(text = "avc1"))
+        assertArrayEquals(samples, cleanedVideo.takeLast(samples.size).toByteArray())
+        assertArrayEquals(
+            ByteArray(8),
+            cleanedVideo.copyOfRange(
+                fromIndex = video.positionOf(text = "mvhd") + 8,
+                toIndex = video.positionOf(text = "mvhd") + 16,
+            ),
+        )
+    }
+
+    @Test
+    fun removeLocation_motionPhoto_keepsVideoCreationTime() {
+        val video = motionVideo(trackFormat = "avc1", samples = mp4Box(type = "mdat", payload = ByteArray(4)))
+
+        val cleaned = removeMetadata(source = jpeg() + video, mode = MetadataRemovalMode.LOCATION)
+
+        val creationTime = cleaned.positionOf(text = "mvhd") + 8
+
+        assertFalse(cleaned.contains(text = PLACE))
+        assertEquals(CREATION_TIME, ByteBuffer.wrap(cleaned).getInt(creationTime))
+    }
+
+    @Test
+    fun remove_motionPhotoWithPositionTrack_isRefused() {
+        val video = motionVideo(trackFormat = "camm", samples = mp4Box(type = "mdat", payload = ByteArray(4)))
+
+        for (mode in MetadataRemovalMode.entries) {
+            assertThrows(UnsupportedMediaFormatException::class.java) {
+                removeMetadata(source = jpeg() + video, mode = mode)
+            }
+        }
+    }
+
+    @Test
+    fun remove_motionPhotoWithoutVideoDescription_isRefused() {
+        val video = mp4Box(type = "ftyp", payload = "isom".toByteArray())
+
+        assertThrows(MalformedMediaException::class.java) {
+            removeMetadata(source = jpeg() + video, mode = MetadataRemovalMode.ALL)
+        }
+    }
+
+    @Test
+    fun remove_missingEndMarker_addsIt() {
+        val source = jpeg().dropLast(2).toByteArray()
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+
+        assertArrayEquals(jpeg(), cleaned)
+    }
+
+    @Test
+    fun remove_noPictureData_isRefused() {
+        val source = byteArrayOf(-1, 0xD8.toByte()) + exifSegment(tiff = privateExif())
+
+        assertThrows(MalformedMediaException::class.java) {
+            removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+        }
+    }
+
+    @Test
+    fun remove_heicOrGif_isRefusedAsUnsupported() {
+        val heic = mp4Box(type = "ftyp", payload = "heic".toByteArray() + ByteArray(4))
+
+        for (source in listOf(heic, "GIF89a".toByteArray(), ByteArray(0))) {
+            assertThrows(UnsupportedMediaFormatException::class.java) {
+                removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+            }
+        }
+    }
+
+    @Test
+    fun remove_cleanedFile_changesNothing() {
+        val video = motionVideo(trackFormat = "avc1", samples = mp4Box(type = "mdat", payload = ByteArray(4)))
+        val source = jpegWithSecondImage(
+            secondImage = jpeg(
+                exifSegment(tiff = privateExif()),
+                xmpSegment(packet = xmp(properties = XMP_AUTHOR + XMP_PLACE + "<hdrgm:Version>1.0</hdrgm:Version>")),
+            ),
+        ) + video
+
+        for (mode in MetadataRemovalMode.entries) {
+            val cleaned = removeMetadata(source = source, mode = mode)
+
+            assertArrayEquals(cleaned, removeMetadata(source = cleaned, mode = mode))
+        }
+    }
+
+    @Test
+    fun remove_fileCutOffAnywhere_isCleanedOrRefused() {
+        val source = jpegWithSecondImage(
+            secondImage = jpeg(exifSegment(tiff = privateExif()), xmpSegment(packet = xmp(properties = XMP_PLACE))),
+        ) + motionVideo(trackFormat = "avc1", samples = mp4Box(type = "mdat", payload = ByteArray(4)))
+
+        for (length in 0..source.size) {
+            for (mode in MetadataRemovalMode.entries) {
+                try {
+                    removeMetadata(source = source.copyOf(newSize = length), mode = mode)
+                } catch (_: IOException) {
+                    // Refusing is fine, any other exception fails the test.
+                }
+            }
+        }
+    }
+
+    private fun photoshopSegment(datasets: ByteArray): ByteArray {
+        return jpegSegment(
+            marker = 0xED,
+            payload = "Photoshop 3.0\u0000".toByteArray() + photoshopResource(identifier = 0x0404, data = datasets),
+        )
+    }
+
+    private fun extendedXmpSegments(packet: ByteArray, splitAt: Int): Array<ByteArray> {
+        val header = "http://ns.adobe.com/xmp/extension/\u0000".toByteArray() + "A".repeat(32).toByteArray()
+        val first = packet.copyOfRange(fromIndex = 0, toIndex = splitAt)
+        val second = packet.copyOfRange(fromIndex = splitAt, toIndex = packet.size)
+        return arrayOf(
+            jpegSegment(marker = 0xE1, payload = header + intBytes(packet.size) + intBytes(splitAt) + second),
+            jpegSegment(marker = 0xE1, payload = header + intBytes(packet.size) + intBytes(0) + first),
+        )
+    }
+
+    /** A CIPA DC-007 directory between private data, and [secondImage] right after the main image. */
+    private fun jpegWithSecondImage(secondImage: ByteArray): ByteArray {
+        val exif = exifSegment(tiff = privateExif())
+        val comment = jpegSegment(marker = 0xFE, payload = AUTHOR.toByteArray())
+        val directoryStart = 2 + exif.size + 4 + 4
+        val firstImageBytes = jpeg(
+            exif,
+            multiPictureSegment(firstImageBytes = 0, second = secondImage, offset = 0),
+            comment,
+        ).size
+        return jpeg(
+            exif,
+            multiPictureSegment(
+                firstImageBytes = firstImageBytes,
+                second = secondImage,
+                offset = firstImageBytes - directoryStart,
+            ),
+            comment,
+        ) + secondImage
+    }
+
+    private fun multiPictureSegment(firstImageBytes: Int, second: ByteArray, offset: Int): ByteArray {
+        val directory = "MM".toByteArray() + shortBytes(42) + intBytes(8) +
+                shortBytes(1) + shortBytes(0xB002) + shortBytes(7) + intBytes(32) + intBytes(ENTRIES_OFFSET) +
+                intBytes(0)
+        val firstEntry = intBytes(0x030000) + intBytes(firstImageBytes) + intBytes(0) + intBytes(0)
+        val secondEntry = intBytes(0) + intBytes(second.size) + intBytes(offset) + intBytes(0)
+        return jpegSegment(
+            marker = 0xE2,
+            payload = "MPF\u0000".toByteArray() + directory + firstEntry + secondEntry,
+        )
+    }
+
+    private fun motionVideo(trackFormat: String, samples: ByteArray): ByteArray {
+        val movieHeader = mp4Box(
+            type = "mvhd",
+            payload = intBytes(0) + intBytes(CREATION_TIME) + intBytes(CREATION_TIME) + ByteArray(88),
+        )
+        val sampleTable = mp4Box(
+            type = "stbl",
+            payload = mp4Box(
+                type = "stsd",
+                payload = intBytes(0) + intBytes(1) + mp4Box(type = trackFormat, payload = ByteArray(8)),
+            ),
+        )
+        val track = mp4Box(type = "trak", payload = mp4Box(type = "mdia", payload = mp4Box(type = "minf", payload = sampleTable)))
+        val userData = mp4Box(type = "udta", payload = mp4Box(type = "\u00A9xyz", payload = PLACE.toByteArray()))
+        return mp4Box(type = "ftyp", payload = "isom".toByteArray() + ByteArray(4)) +
+                mp4Box(type = "moov", payload = movieHeader + track + userData) +
+                samples
+    }
+
+    companion object {
+        private const val ENTRIES_OFFSET = 26
+        private const val CREATION_TIME = 0x61626364
+    }
+}
