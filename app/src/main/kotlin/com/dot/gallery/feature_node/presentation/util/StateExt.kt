@@ -53,6 +53,21 @@ fun <T: Media> selectedMedia(
 fun <T: Media> List<T>.selectedMedia(selectedSet: State<Set<Long>>) =
     remember(this, selectedSet.value) { filter { selectedSet.value.contains(it.id) }.toMutableStateList() }
 
+/**
+ * Keeps only the media that were in the list when the sheet opened. When a photo disappears, the
+ * viewer passes the next one instead, and it must not be moved or copied.
+ */
+@Composable
+internal fun <T : Media> List<T>.rememberInitialSelection(isSheetVisible: Boolean): List<T> {
+    val initialMediaIds = remember(isSheetVisible) {
+        map { media -> media.id }.toSet()
+    }
+
+    return remember(this, initialMediaIds) {
+        filter { media -> media.id in initialMediaIds }
+    }
+}
+
 val <T> MutableState<Set<T>>.size get() = value.size
 
 fun <T> MutableState<Set<T>>.clear() {

@@ -18,7 +18,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,6 +68,19 @@ class AppBottomSheetState(
         if (isVisible) {
             sheetState.hide()
             delay(10)
+            isVisible = false
+        }
+    }
+
+    /**
+     * Closes the sheet even when Back, a touch or the sheet's own opening animation interrupts the
+     * closing one. [hide] leaves it open then and throws a [CancellationException].
+     */
+    suspend fun dismiss() {
+        try {
+            hide()
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
             isVisible = false
         }
     }

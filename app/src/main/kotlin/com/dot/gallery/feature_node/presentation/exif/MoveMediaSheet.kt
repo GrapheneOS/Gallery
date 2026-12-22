@@ -1,6 +1,5 @@
 package com.dot.gallery.feature_node.presentation.exif
 
-import android.media.MediaScannerConnection
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
@@ -29,12 +28,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,10 +46,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dot.gallery.R
 import com.dot.gallery.core.Constants
 import com.dot.gallery.core.Constants.albumCellsList
-import com.dot.gallery.core.LocalMediaHandler
 import com.dot.gallery.core.Settings.Album.rememberAlbumGridSize
 import com.dot.gallery.core.presentation.components.DragHandle
 import com.dot.gallery.core.presentation.components.SecurityInfoSheet
@@ -63,12 +64,14 @@ import com.dot.gallery.feature_node.presentation.albums.components.AlbumGroupCom
 import com.dot.gallery.feature_node.presentation.security.rememberBiometricState
 import com.dot.gallery.feature_node.presentation.util.AppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.launchWriteRequest
+import com.dot.gallery.feature_node.presentation.util.printWarning
 import com.dot.gallery.feature_node.presentation.util.rememberActivityResult
 import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
+import com.dot.gallery.feature_node.presentation.util.rememberInitialSelection
 import com.dot.gallery.feature_node.presentation.util.toastError
 import com.dot.gallery.feature_node.presentation.util.writeRequest
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -80,61 +83,50 @@ fun <T: Media> MoveMediaSheet(
     albumState: State<AlbumState>,
     onFinish: () -> Unit,
 ) {
-    val handler = LocalMediaHandler.current
+    val viewModel: MoveMediaViewModel = hiltViewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isSelecting = uiState is MoveMediaUiState.Selecting
     val context = LocalContext.current
     val toastError = toastError()
 
     val scope = rememberCoroutineScope()
-    val destinationPolicy = remember(mediaList) { AlbumDestinationPolicy(mediaList = mediaList) }
-    var progress by remember(mediaList) { mutableFloatStateOf(0f) }
-    var newPath by remember(mediaList) { mutableStateOf("") }
+    val selectedMedia = mediaList.rememberInitialSelection(isSheetVisible = sheetState.isVisible)
+    val destinationPolicy = remember(selectedMedia) {
+        AlbumDestinationPolicy(mediaList = selectedMedia)
+    }
 
     val newAlbumSheetState = rememberAppBottomSheetState()
     val securitySheetState = rememberAppBottomSheetState()
     var pendingLockedAlbumPath by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
-    val doMove: () -> Unit = {
-        scope.launch {
-            val done = async {
-                mediaList.forEachIndexed { index, it ->
-                    if (handler.moveMedia(media = it, newPath = newPath)) {
-                        val movedFilePath = newPath.trimEnd('/') + "/" + it.label
-                        MediaScannerConnection.scanFile(
-                            context,
-                            arrayOf(movedFilePath),
-                            arrayOf(it.mimeType),
-                            null
-                        )
-                        progress = index.toFloat() / mediaList.size
-                    } else {
-                        return@async false
-                    }
-                }
-                return@async true
-            }
-            if (done.await()) {
-                context.contentResolver.notifyChange(
-                    MediaStore.Files.getContentUri("external"), null
-                )
-                sheetState.hide()
-                onFinish()
-            } else {
-                toastError.show()
-                delay(1000)
-                sheetState.hide()
-            }
-        }
-    }
-
-    val request = rememberActivityResult { doMove() }
+    val request = rememberActivityResult(
+        onResultCanceled = viewModel::onMoveCancelled,
+        onResultOk = viewModel::onWriteAccessGranted,
+    )
 
     fun startMove(albumPath: String) {
         scope.launch(Dispatchers.Main) {
-            newPath = albumPath
+            if (selectedMedia.isEmpty()) {
+                toastError.show()
+                return@launch
+            }
+
+            val writeRequest = try {
+                selectedMedia.writeRequest(contentResolver = context.contentResolver)
+            } catch (exception: IllegalArgumentException) {
+                printWarning("Unable to request write access: ${exception.message}")
+                toastError.show()
+                return@launch
+            }
+
+            viewModel.onWriteAccessRequested(
+                mediaList = selectedMedia,
+                destinationPath = albumPath,
+            )
             request.launchWriteRequest(
-                mediaList.writeRequest(context.contentResolver),
-                doMove
+                request = writeRequest,
+                onGranted = viewModel::onWriteAccessGranted,
             )
         }
     }
@@ -153,15 +145,69 @@ fun <T: Media> MoveMediaSheet(
         }
     )
 
+    LaunchedEffect(uiState::class) {
+        when (uiState) {
+            is MoveMediaUiState.Moving -> {
+                sheetState.show()
+            }
+
+            MoveMediaUiState.Succeeded -> {
+                context.contentResolver.notifyChange(
+                    MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                    null,
+                )
+                sheetState.dismiss()
+                viewModel.onResultHandled()
+                onFinish()
+            }
+
+            MoveMediaUiState.Failed -> {
+                toastError.show()
+                delay(1.seconds)
+                sheetState.dismiss()
+                viewModel.onResultHandled()
+            }
+
+            MoveMediaUiState.Selecting -> Unit
+        }
+    }
+
     if (sheetState.isVisible) {
         ModalBottomSheet(
             sheetState = sheetState.sheetState,
             onDismissRequest = {
                 scope.launch {
-                    sheetState.hide()
+                    when (uiState) {
+                        // The move can start while the sheet is already sliding away.
+                        // AppBottomSheetState still counts it as visible then, and its show() does
+                        // nothing.
+                        is MoveMediaUiState.Moving -> {
+                            sheetState.sheetState.show()
+                        }
+
+                        MoveMediaUiState.Failed,
+                        MoveMediaUiState.Selecting,
+                        MoveMediaUiState.Succeeded,
+                        -> {
+                            viewModel.onMoveCancelled()
+                            sheetState.hide()
+                        }
+                    }
                 }
             },
-            dragHandle = { DragHandle() }
+            sheetGesturesEnabled = isSelecting,
+            properties = ModalBottomSheetProperties(
+                shouldDismissOnBackPress = isSelecting,
+                shouldDismissOnClickOutside = isSelecting,
+            ),
+            // A tap on the handle closes the sheet even when its gestures are disabled.
+            dragHandle = when {
+                isSelecting -> {
+                    { DragHandle() }
+                }
+
+                else -> null
+            },
         ) {
             Column(
                 modifier = Modifier
@@ -182,7 +228,7 @@ fun <T: Media> MoveMediaSheet(
                 )
 
                 AnimatedVisibility(
-                    visible = progress == 0f,
+                    visible = isSelecting,
                     enter = Constants.Animation.enterAnimation,
                     exit = Constants.Animation.exitAnimation
                 ) {
@@ -215,7 +261,7 @@ fun <T: Media> MoveMediaSheet(
                 }
 
                 AnimatedVisibility(
-                    visible = progress > 0f,
+                    visible = !isSelecting,
                     modifier = Modifier
                         .padding(32.dp)
                         .padding(bottom = 64.dp)
@@ -227,7 +273,13 @@ fun <T: Media> MoveMediaSheet(
                 ) {
                     CircularProgressIndicator(
                         progress = {
-                            progress
+                            when (val state = uiState) {
+                                is MoveMediaUiState.Moving -> state.progress
+                                MoveMediaUiState.Succeeded -> 1f
+                                MoveMediaUiState.Failed,
+                                MoveMediaUiState.Selecting,
+                                -> 0f
+                            }
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -235,7 +287,7 @@ fun <T: Media> MoveMediaSheet(
 
                 val albumSize by rememberAlbumGridSize()
                 AnimatedVisibility(
-                    visible = progress == 0f,
+                    visible = isSelecting,
                     enter = Constants.Animation.enterAnimation,
                     exit = Constants.Animation.exitAnimation
                 ) {

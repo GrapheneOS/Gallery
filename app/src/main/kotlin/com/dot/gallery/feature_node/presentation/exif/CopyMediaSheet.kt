@@ -69,6 +69,8 @@ import com.dot.gallery.feature_node.presentation.mediaview.rememberedDerivedStat
 import com.dot.gallery.feature_node.presentation.security.rememberBiometricState
 import com.dot.gallery.feature_node.presentation.util.AppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
+import com.dot.gallery.feature_node.presentation.util.rememberInitialSelection
+import com.dot.gallery.feature_node.presentation.util.toastError
 import com.dot.gallery.ui.theme.GalleryTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +84,7 @@ fun <T : Media> CopyMediaSheet(
     mediaList: List<T>,
     onFinish: () -> Unit,
 ) {
+    val toastError = toastError()
     val scope = rememberCoroutineScope()
     val viewModel: CopyMediaViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -92,10 +95,18 @@ fun <T : Media> CopyMediaSheet(
     val securitySheetState = rememberAppBottomSheetState()
     var pendingLockedAlbumPath by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
-    val destinationPolicy = remember(mediaList) { AlbumDestinationPolicy(mediaList = mediaList) }
+    val selectedMedia = mediaList.rememberInitialSelection(isSheetVisible = sheetState.isVisible)
+    val destinationPolicy = remember(selectedMedia) {
+        AlbumDestinationPolicy(mediaList = selectedMedia)
+    }
 
     fun copyMedia(path: String) {
-        viewModel.enqueueCopy(*mediaList.map { media -> media to path }.toTypedArray())
+        if (selectedMedia.isEmpty()) {
+            toastError.show()
+            return
+        }
+
+        viewModel.enqueueCopy(*selectedMedia.map { media -> media to path }.toTypedArray())
     }
 
     val biometricState = rememberBiometricState(
@@ -122,7 +133,7 @@ fun <T : Media> CopyMediaSheet(
             }
 
             CopyMediaUiState.Succeeded -> {
-                sheetState.hide()
+                sheetState.dismiss()
                 viewModel.onResultHandled()
                 onFinish()
             }
@@ -141,7 +152,8 @@ fun <T : Media> CopyMediaSheet(
         }
         val prop = ModalBottomSheetProperties(
             securePolicy = SecureFlagPolicy.Inherit,
-            shouldDismissOnBackPress = shouldDismiss
+            shouldDismissOnBackPress = shouldDismiss,
+            shouldDismissOnClickOutside = shouldDismiss,
         )
         ModalBottomSheet(
             sheetState = sheetState.sheetState,
@@ -154,8 +166,16 @@ fun <T : Media> CopyMediaSheet(
                     )
                 }
             },
+            sheetGesturesEnabled = shouldDismiss,
             properties = prop,
-            dragHandle = { DragHandle() },
+            // A tap on the handle closes the sheet even when its gestures are disabled.
+            dragHandle = when {
+                shouldDismiss -> {
+                    { DragHandle() }
+                }
+
+                else -> null
+            },
             contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
         ) {
 
@@ -432,6 +452,7 @@ fun <T : Media> CopyMediaSheet(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 private suspend fun handleDismissRequest(
     sheetState: AppBottomSheetState,
     uiState: CopyMediaUiState,
@@ -439,7 +460,9 @@ private suspend fun handleDismissRequest(
 ) {
     when (uiState) {
         is CopyMediaUiState.Copying -> {
-            sheetState.show()
+            // The copy can start while the sheet is already sliding away. AppBottomSheetState still
+            // counts it as visible then, and its show() does nothing.
+            sheetState.sheetState.show()
         }
 
         is CopyMediaUiState.Failed,
