@@ -21,6 +21,7 @@ import com.dot.gallery.core.sandbox.MediaPreviewDecoder
 import com.dot.gallery.core.sandbox.SandboxedDecoderHolder
 import com.dot.gallery.core.workers.MetadataCollectionWorker
 import com.dot.gallery.feature_node.data.repository.MediaRepository
+import com.dot.gallery.feature_node.data.repository.MetadataRemovalRepository
 import com.dot.gallery.feature_node.domain.use_case.AiMediaAnalysis
 import com.github.panpf.sketch.PlatformContext
 import com.github.panpf.sketch.SingletonSketch
@@ -112,6 +113,9 @@ class GalleryApp : Application(), SingletonSketch.Factory, Configuration.Provide
     @Inject
     internal lateinit var aiMediaAnalysis: AiMediaAnalysis
 
+    @Inject
+    internal lateinit var metadataRemovalRepository: MetadataRemovalRepository
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -134,6 +138,10 @@ class GalleryApp : Application(), SingletonSketch.Factory, Configuration.Provide
         appScope.launch {
             aiMediaAnalysis.initialize()
             modelManager.refreshStatus()
+        }
+
+        appScope.launch {
+            metadataRemovalRepository.recoverInterruptedRemovals()
         }
     }
 

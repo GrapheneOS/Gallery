@@ -22,20 +22,29 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.ParcelFileDescriptor
+import com.dot.gallery.core.metadata.MetadataRemovalMode
+import com.dot.gallery.core.metadata.UnsupportedMediaFormatException
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_ERROR
+import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_IS_UNSUPPORTED
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_IS_VIDEO
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_LABEL
+import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_OUTPUT_PFD
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_PFD
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_RAW_DIR_NAMES
+import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_REMOVAL_MODE
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_IMAGE
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_RAW_METADATA
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_VIDEO
+import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_REMOVE_METADATA
 import com.dot.gallery.feature_node.presentation.exif.MetadataDirectory
 import com.dot.gallery.feature_node.presentation.exif.MetadataTag
 import com.dot.gallery.feature_node.presentation.util.printDebug
 import com.dot.gallery.feature_node.presentation.util.printWarning
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -358,6 +367,56 @@ class IsolatedMetadataParser(private val context: Context) {
             result
         }
 
+    /**
+     * Writes [source] without metadata to [destination].
+     *
+     * @throws UnsupportedMediaFormatException when metadata of this format cannot be removed
+     * @throws IOException when the service failed or could not be reached
+     */
+    internal suspend fun removeMetadata(
+        source: File,
+        destination: File,
+        mediaId: Long,
+        mode: MetadataRemovalMode,
+    ) {
+        withContext(Dispatchers.IO) {
+            val connection = bindPerFile(mediaId = mediaId)
+            if (connection == null) {
+                ensureBound()
+            }
+            try {
+                val messenger = connection?.messenger
+                    ?: serviceMessenger
+                    ?: throw IOException("The metadata service is not available")
+                val request = Bundle().apply {
+                    putParcelable(
+                        KEY_PFD,
+                        ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY),
+                    )
+                    putParcelable(
+                        KEY_OUTPUT_PFD,
+                        ParcelFileDescriptor.open(
+                            destination,
+                            ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_WRITE_ONLY,
+                        ),
+                    )
+                    putString(KEY_REMOVAL_MODE, mode.name)
+                }
+                val reply = sendAndReceive(
+                    messenger = messenger,
+                    what = MSG_REMOVE_METADATA,
+                    data = request,
+                    timeout = removalTimeout,
+                ) ?: throw IOException("The metadata service could not clean the file")
+                if (reply.getBoolean(KEY_IS_UNSUPPORTED)) {
+                    throw UnsupportedMediaFormatException("Metadata of this file cannot be removed")
+                }
+            } finally {
+                connection?.let(::unbindPerFile)
+            }
+        }
+    }
+
     // ── IPC internals ─────────────────────────────────────────────────────
 
     private suspend fun sendAndReceive(what: Int, data: Bundle): Bundle? {
@@ -370,8 +429,13 @@ class IsolatedMetadataParser(private val context: Context) {
         return sendAndReceive(messenger, what, data)
     }
 
-    private suspend fun sendAndReceive(messenger: Messenger, what: Int, data: Bundle): Bundle? {
-        return withTimeoutOrNull(serviceTimeout) {
+    private suspend fun sendAndReceive(
+        messenger: Messenger,
+        what: Int,
+        data: Bundle,
+        timeout: Duration = serviceTimeout,
+    ): Bundle? {
+        return withTimeoutOrNull(timeout) {
             suspendCancellableCoroutine { cont ->
                 val replyHandler = Handler(Looper.getMainLooper()) { msg ->
                     val result = msg.data
@@ -415,6 +479,7 @@ class IsolatedMetadataParser(private val context: Context) {
     private fun closeRequestFileDescriptor(data: Bundle) {
         data.classLoader = ParcelFileDescriptor::class.java.classLoader
         data.getParcelable(KEY_PFD, ParcelFileDescriptor::class.java)?.close()
+        data.getParcelable(KEY_OUTPUT_PFD, ParcelFileDescriptor::class.java)?.close()
     }
 
     private fun unbundleRawMetadata(bundle: Bundle): List<MetadataDirectory> {
@@ -432,6 +497,9 @@ class IsolatedMetadataParser(private val context: Context) {
 
     companion object {
         private val serviceTimeout = 30_000.milliseconds
+
+        /** Reading a file of the largest accepted size and decoding it twice takes a while. */
+        private val removalTimeout = 60_000.milliseconds
     }
 }
 
