@@ -46,6 +46,7 @@ uiautomator = "2.3.0"
 composealpha = "1.11.0"
 kotlinxSerializationJson = "1.11.0"
 workRuntimeKtx = "2.11.2"
+xmpCore = "6.1.11"
 zoomimage = "1.4.0"
 lifecycleProcess = "2.10.0"
 glide-compose = "1.0.0-beta01"
@@ -117,6 +118,7 @@ haze-materials = { module = "dev.chrisbanes.haze:haze-materials", version.ref = 
 jxl-coder-coil = { module = "io.github.awxkee:jxl-coder-coil", version.ref = "jxlCoder" }
 lazycolumnscrollbar = { module = "com.github.nanihadesuka:LazyColumnScrollbar", version.ref = "lazycolumnscrollbar" }
 metadata-extractor = { module = "com.drewnoakes:metadata-extractor", version.ref = "metadataExtractor" }
+xmp-core = { module = "com.adobe.xmp:xmpcore", version.ref = "xmpCore" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntimeAndroid" }
 room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
