@@ -152,6 +152,15 @@ composeCompiler {
     )
 }
 
+tasks.withType<Test>().configureEach {
+    // Robolectric does not fit in Gradle's default 512 MB test heap
+    maxHeapSize = "2g"
+    maxParallelForks = 2
+
+    // Test processes are too short-lived for the optimizing compiler to pay off
+    jvmArgs("-XX:TieredStopAtLevel=1")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
