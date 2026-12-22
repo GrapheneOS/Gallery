@@ -1,8 +1,5 @@
 package com.dot.gallery.feature_node.presentation.exif
 
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -64,7 +60,6 @@ import com.dot.gallery.core.presentation.components.DragHandle
 import com.dot.gallery.core.presentation.components.SecurityInfoSheet
 import com.dot.gallery.feature_node.data.model.Album
 import com.dot.gallery.feature_node.data.model.Media
-import com.dot.gallery.feature_node.data.util.volume
 import com.dot.gallery.feature_node.domain.model.AlbumGroupWithAlbums
 import com.dot.gallery.feature_node.domain.model.AlbumState
 import com.dot.gallery.feature_node.presentation.albums.components.AlbumComponent
@@ -87,12 +82,6 @@ fun <T : Media> CopyMediaSheet(
     onFinish: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val hasFullMediaAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Environment.isExternalStorageManager() || MediaStore.canManageMedia(context)
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else true
     val viewModel: CopyMediaViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val progress = (uiState as? CopyMediaUiState.Copying)?.progress ?: 0f
@@ -102,6 +91,7 @@ fun <T : Media> CopyMediaSheet(
     val securitySheetState = rememberAppBottomSheetState()
     var pendingLockedAlbumPath by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    val destinationPolicy = remember(mediaList) { AlbumDestinationPolicy(mediaList = mediaList) }
 
     fun copyMedia(path: String) {
         viewModel.enqueueCopy(*mediaList.map { media -> media to path }.toTypedArray())
@@ -318,20 +308,10 @@ fun <T : Media> CopyMediaSheet(
                                 items = filteredGroupAlbums,
                                 key = { item -> "group_album_${item.id}" }
                             ) { item ->
-                                val mediaVolume = (mediaList.firstOrNull()?.volume ?: item.volume)
-                                val albumOwnership =
-                                    item.relativePath.substringBeforeLast("Android/media/", "allow")
-                                val mediaOwnership =
-                                    mediaList.firstOrNull()?.relativePath?.substringBeforeLast(
-                                        "Android/media/",
-                                        "allow"
-                                    ) ?: albumOwnership
                                 AlbumComponent(
                                     modifier = Modifier.animateItem(),
                                     album = item,
-                                    isEnabled = hasFullMediaAccess || (item.volume == mediaVolume
-                                            && albumOwnership == "allow"
-                                            && mediaOwnership == "allow"),
+                                    isEnabled = destinationPolicy.canCopyTo(album = item),
                                     onItemClick = { album ->
                                         if (album.isLocked) {
                                             if (!biometricState.isSupported) {
@@ -377,19 +357,9 @@ fun <T : Media> CopyMediaSheet(
                                 items = filteredUngroupedAlbums,
                                 key = { item -> item.toString() }
                             ) { item ->
-                                val mediaVolume = (mediaList.firstOrNull()?.volume ?: item.volume)
-                                val albumOwnership =
-                                    item.relativePath.substringBeforeLast("Android/media/", "allow")
-                                val mediaOwnership =
-                                    mediaList.firstOrNull()?.relativePath?.substringBeforeLast(
-                                        "Android/media/",
-                                        "allow"
-                                    ) ?: albumOwnership
                                 AlbumComponent(
                                     album = item,
-                                    isEnabled = hasFullMediaAccess || (item.volume == mediaVolume
-                                            && albumOwnership == "allow"
-                                            && mediaOwnership == "allow"),
+                                    isEnabled = destinationPolicy.canCopyTo(album = item),
                                     onItemClick = { album ->
                                         if (album.isLocked) {
                                             if (!biometricState.isSupported) {
@@ -450,13 +420,7 @@ fun <T : Media> CopyMediaSheet(
 
     AddAlbumSheet(
         sheetState = newAlbumSheetState,
-        onFinish = { newAlbum ->
-            if (hasFullMediaAccess) {
-                copyMedia(newAlbum)
-            } else {
-                copyMedia("Pictures/$newAlbum")
-            }
-        },
+        onFinish = { newAlbum -> copyMedia("Pictures/$newAlbum") },
         onCancel = {
             if (newAlbumSheetState.isVisible) {
                 scope.launch(Dispatchers.Main) {
