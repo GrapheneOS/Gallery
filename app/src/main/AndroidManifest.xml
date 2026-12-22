@@ -51,6 +51,16 @@
             <action android:name="android.intent.action.EDIT" />
             <data android:mimeType="video/*" />
         </intent>
+        <intent>
+            <action android:name="android.service.wallpaper.CROP_AND_SET_WALLPAPER" />
+            <data
+                android:scheme="content"
+                android:mimeType="image/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
     </queries>
 
     <application
@@ -135,10 +145,12 @@
             android:name=".feature_node.presentation.wallpaper.SetWallpaperActivity"
             android:exported="true"
             android:configChanges="orientation|keyboard|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode"
-            android:launchMode="singleInstance">
+            android:launchMode="singleInstance"
+            android:requireContentUriPermissionFromCaller="read">
             <intent-filter android:label="@string/set_wallpaper">
                 <action android:name="android.intent.action.ATTACH_DATA"/>
                 <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
                 <data android:mimeType="image/*"/>
             </intent-filter>
         </activity>
