@@ -66,6 +66,22 @@ interface MetadataDao {
     @Query("DELETE FROM media_metadata_flags WHERE mediaId NOT IN (:ids)")
     suspend fun deleteOrphansFlags(ids: List<Long>)
 
+    @Transaction
+    suspend fun deleteMetadata(mediaId: Long) {
+        deleteCore(mediaId = mediaId)
+        deleteVideo(mediaId = mediaId)
+        deleteFlags(mediaId = mediaId)
+    }
+
+    @Query("DELETE FROM media_metadata_core WHERE mediaId = :mediaId")
+    suspend fun deleteCore(mediaId: Long)
+
+    @Query("DELETE FROM media_metadata_video WHERE mediaId = :mediaId")
+    suspend fun deleteVideo(mediaId: Long)
+
+    @Query("DELETE FROM media_metadata_flags WHERE mediaId = :mediaId")
+    suspend fun deleteFlags(mediaId: Long)
+
     // Flags are written after successful extraction; description-only entries have no flags.
     @Query("SELECT mediaId FROM media_metadata_flags")
     fun getProcessedMediaIds(): Flow<List<Long>>

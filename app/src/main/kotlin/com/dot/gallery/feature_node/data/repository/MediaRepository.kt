@@ -21,11 +21,11 @@ import com.dot.gallery.R
 import com.dot.gallery.core.Resource
 import com.dot.gallery.core.Settings
 import com.dot.gallery.core.dataStore
+import com.dot.gallery.core.metadata.MetadataRemovalMode
+import com.dot.gallery.core.metadata.UnsupportedMediaFormatException
 import com.dot.gallery.core.sandbox.IsolatedMetadataParser
 import com.dot.gallery.core.util.MediaStoreBuckets
 import com.dot.gallery.core.util.SdkCompat
-import com.dot.gallery.core.util.ext.deleteGpsMetadata
-import com.dot.gallery.core.util.ext.deleteMetadata
 import com.dot.gallery.core.util.ext.mapAsResource
 import com.dot.gallery.core.util.ext.renameMedia
 import com.dot.gallery.core.util.ext.saveImage
@@ -75,10 +75,12 @@ import com.dot.gallery.feature_node.presentation.picker.AllowedMedia.BOTH
 import com.dot.gallery.feature_node.presentation.picker.AllowedMedia.PHOTOS
 import com.dot.gallery.feature_node.presentation.picker.AllowedMedia.VIDEOS
 import com.dot.gallery.feature_node.presentation.util.printWarning
+import java.io.IOException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -182,9 +184,12 @@ interface MediaRepository {
         newPath: String
     ): Boolean
 
-    suspend fun <T: Media> deleteMediaMetadata(media: T): Boolean
-
-    suspend fun <T: Media> deleteMediaGPSMetadata(media: T): Boolean
+    /**
+     * @throws UnsupportedMediaFormatException when metadata of this format cannot be removed
+     * @throws IOException when the image could not be cleaned; its content is then unchanged
+     * @throws SecurityException when the image is not writable
+     */
+    suspend fun <T : Media> removeMetadata(media: T, mode: MetadataRemovalMode)
 
     suspend fun <T: Media> updateMediaDescription(
         media: T,
@@ -370,7 +375,8 @@ internal class MediaRepositoryImpl(
     private val workManager: WorkManager,
     private val mediaCopyScheduler: MediaCopyScheduler,
     private val database: InternalDatabase,
-    private val isolatedParser: IsolatedMetadataParser
+    private val isolatedParser: IsolatedMetadataParser,
+    private val metadataRemovalRepository: MetadataRemovalRepository,
 ) : MediaRepository {
 
     private val contentResolver = context.contentResolver
@@ -745,35 +751,32 @@ internal class MediaRepositoryImpl(
         }
     }
 
-    override suspend fun <T : Media> deleteMediaGPSMetadata(media: T): Boolean =
-        context.updateMediaExif(
-            media = media,
-            action = { deleteGpsMetadata() },
-            postAction = {
-                context.retrieveExtraMediaMetadata(
-                    isolatedParser = isolatedParser,
-                    media = it,
-                    usePerFileIsolation = shouldUsePerFileIsolation(),
-                )?.let { metadata ->
-                    database.getMetadataDao().addMetadata(mediaMetadata = metadata, isVideo = media.isVideo)
-                }
-            }
-        )
+    override suspend fun <T : Media> removeMetadata(media: T, mode: MetadataRemovalMode) {
+        // Leaving the viewer must not separate the cleaned file from what the database says about it.
+        withContext(NonCancellable) {
+            metadataRemovalRepository.removeMetadata(
+                uri = media.getUri(),
+                mediaId = media.id,
+                mode = mode,
+            )
+            val metadata = context.retrieveExtraMediaMetadata(
+                isolatedParser = isolatedParser,
+                media = media,
+                usePerFileIsolation = shouldUsePerFileIsolation(),
+            )
+            when (metadata) {
+                // What was known about the file is gone from it, so it must not stay here either.
+                null -> database.getMetadataDao().deleteMetadata(mediaId = media.id)
 
-    override suspend fun <T : Media> deleteMediaMetadata(media: T): Boolean =
-        context.updateMediaExif(
-            media = media,
-            action = { deleteMetadata() },
-            postAction = {
-                context.retrieveExtraMediaMetadata(
-                    isolatedParser = isolatedParser,
-                    media = it,
-                    usePerFileIsolation = shouldUsePerFileIsolation(),
-                )?.let { metadata ->
-                    database.getMetadataDao().addMetadata(mediaMetadata = metadata, isVideo = media.isVideo)
+                else -> {
+                    database.getMetadataDao().addMetadata(
+                        mediaMetadata = metadata,
+                        isVideo = media.isVideo,
+                    )
                 }
             }
-        )
+        }
+    }
 
     override suspend fun <T : Media> updateMediaDescription(
         media: T,

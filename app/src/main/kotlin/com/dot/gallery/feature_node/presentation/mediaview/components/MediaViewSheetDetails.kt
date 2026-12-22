@@ -5,7 +5,6 @@
 
 package com.dot.gallery.feature_node.presentation.mediaview.components
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,18 +31,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.intl.Locale
@@ -58,6 +54,7 @@ import com.dot.gallery.core.Constants.Animation.exitAnimation
 import com.dot.gallery.core.LocalEventHandler
 import com.dot.gallery.core.LocalMediaHandler
 import com.dot.gallery.core.Settings.Misc.rememberAllowBlur
+import com.dot.gallery.core.metadata.MetadataRemovalMode
 import com.dot.gallery.core.navigate
 import com.dot.gallery.core.presentation.components.DragHandle
 import com.dot.gallery.core.presentation.components.NavigationBarSpacer
@@ -81,13 +78,9 @@ import com.dot.gallery.feature_node.presentation.mediaview.rememberedDerivedStat
 import com.dot.gallery.feature_node.presentation.util.GlideInvalidation
 import com.dot.gallery.feature_node.presentation.util.LocalHazeState
 import com.dot.gallery.feature_node.presentation.util.Screen
-import com.dot.gallery.feature_node.presentation.util.launchWriteRequest
-import com.dot.gallery.feature_node.presentation.util.printDebug
-import com.dot.gallery.feature_node.presentation.util.rememberActivityResult
 import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.rememberMediaInfo
 import com.dot.gallery.feature_node.presentation.util.toGlideModel
-import com.dot.gallery.feature_node.presentation.util.writeRequest
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
@@ -197,56 +190,8 @@ fun <T : Media> MediaViewSheetDetails(
             exit = exitAnimation
         ) {
             if (currentMedia != null) {
-                val context = LocalContext.current
                 val scope = rememberCoroutineScope()
-
-                /**
-                 * -1 - none
-                 * 0 - delete all
-                 * 1 - delete location
-                 */
-                var exifDeleteMode by rememberSaveable {
-                    mutableIntStateOf(-1)
-                }
-                val doExifEdit: () -> Unit = {
-                    scope.launch {
-                        handler.let {
-                            when (exifDeleteMode) {
-                                0 -> {
-                                    if (it.deleteMediaMetadata(currentMedia)) {
-                                        printDebug("Exif Attributes Updated")
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            "Exif Update failed",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                }
-
-                                1 -> {
-                                    if (it.deleteMediaGPSMetadata(currentMedia)) {
-                                        printDebug("Exif Attributes Updated")
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            "Exif Update failed",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                }
-
-                                else -> {
-                                    printDebug("No Exif Attributes Updated")
-                                }
-                            }
-                            exifDeleteMode = -1
-                        }
-                    }
-                }
-                val exifAttributesEditResult = rememberActivityResult(
-                    onResultOk = doExifEdit
-                )
+                val removeMetadata = rememberMetadataRemoval(media = currentMedia)
 
                 val dateCaption = rememberMediaDateCaption(metadata, currentMedia)
                 val metadataSheetState = rememberAppBottomSheetState()
@@ -356,17 +301,7 @@ fun <T : Media> MediaViewSheetDetails(
                                                     color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.1f),
                                                     shape = RoundedCornerShape(12.dp)
                                                 )
-                                                .clickable {
-                                                    scope.launch {
-                                                        exifDeleteMode = 1
-                                                        exifAttributesEditResult.launchWriteRequest(
-                                                            currentMedia.writeRequest(
-                                                                context.contentResolver
-                                                            ),
-                                                            doExifEdit
-                                                        )
-                                                    }
-                                                }
+                                                .clickable { removeMetadata(MetadataRemovalMode.LOCATION) }
                                                 .padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center
@@ -387,7 +322,7 @@ fun <T : Media> MediaViewSheetDetails(
                                     }
                                     AnimatedVisibility(
                                         modifier = Modifier.weight(1f),
-                                        visible = metadata?.lensDescription != null
+                                        visible = !currentMedia.isVideo
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -398,17 +333,7 @@ fun <T : Media> MediaViewSheetDetails(
                                                     state = LocalHazeState.current,
                                                     style = sheetCardButtonHazeStyle
                                                 )
-                                                .clickable {
-                                                    scope.launch {
-                                                        exifDeleteMode = 0
-                                                        exifAttributesEditResult.launchWriteRequest(
-                                                            currentMedia.writeRequest(
-                                                                context.contentResolver
-                                                            ),
-                                                            doExifEdit
-                                                        )
-                                                    }
-                                                }
+                                                .clickable { removeMetadata(MetadataRemovalMode.ALL) }
                                                 .padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center
