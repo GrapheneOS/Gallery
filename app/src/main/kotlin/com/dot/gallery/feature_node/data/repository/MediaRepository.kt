@@ -5,6 +5,7 @@
 
 package com.dot.gallery.feature_node.data.repository
 
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -75,11 +76,14 @@ import com.dot.gallery.feature_node.presentation.picker.AllowedMedia.BOTH
 import com.dot.gallery.feature_node.presentation.picker.AllowedMedia.PHOTOS
 import com.dot.gallery.feature_node.presentation.picker.AllowedMedia.VIDEOS
 import com.dot.gallery.feature_node.presentation.util.printWarning
+import java.io.FileNotFoundException
+import java.io.IOException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
@@ -708,13 +712,18 @@ internal class MediaRepositoryImpl(
 
                 val copied = cr.openInputStream(srcUri)?.use { input ->
                     cr.openOutputStream(destinationUri)?.use { output ->
-                        input.copyTo(output)
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var bytesRead = input.read(buffer)
+                        while (bytesRead >= 0) {
+                            ensureActive()
+                            output.write(buffer, 0, bytesRead)
+                            bytesRead = input.read(buffer)
+                        }
                         true
                     }
                 } == true
 
                 if (!copied) {
-                    cr.delete(destinationUri, null, null)
                     return@withContext false
                 }
 
@@ -727,21 +736,59 @@ internal class MediaRepositoryImpl(
                     null, null
                 )
                 if (publishedRows <= 0) {
-                    cr.delete(destinationUri, null, null)
                     return@withContext false
                 }
                 destinationPublished = true
 
-                cr.delete(srcUri, null, null) > 0
-            } catch (exception: Exception) {
-                if (!destinationPublished) {
-                    destinationUri?.let { uri ->
-                        cr.delete(uri, null, null)
-                    }
+                val sourceRemoved = cr.removeMovedSource(sourceUri = srcUri)
+                if (!sourceRemoved) {
+                    cr.delete(destinationUri, null, null)
                 }
+                sourceRemoved
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
                 printWarning("Cross-volume move failed: ${exception.message}")
                 false
+            } finally {
+                if (!destinationPublished) {
+                    destinationUri?.let { uri -> cr.deleteUnpublishedCopy(uri = uri) }
+                }
             }
+        }
+    }
+
+    private fun ContentResolver.deleteUnpublishedCopy(uri: Uri) {
+        try {
+            delete(uri, null, null)
+        } catch (exception: IllegalArgumentException) {
+            // MediaProvider throws it when the storage volume is no longer mounted.
+            printWarning("Unable to delete the unfinished copy: ${exception.message}")
+        }
+    }
+
+    /**
+     * A source that is already gone counts as removed: the published copy is then the only one left.
+     */
+    private fun ContentResolver.removeMovedSource(sourceUri: Uri): Boolean {
+        val deleted = try {
+            delete(sourceUri, null, null) > 0
+        } catch (exception: SecurityException) {
+            printWarning("Unable to delete the moved source: ${exception.message}")
+            false
+        }
+
+        return deleted || isMissing(uri = sourceUri)
+    }
+
+    private fun ContentResolver.isMissing(uri: Uri): Boolean {
+        return try {
+            val descriptor = openFileDescriptor(uri, "r")
+                ?: throw IOException("Unable to check the moved source")
+            descriptor.close()
+            false
+        } catch (_: FileNotFoundException) {
+            true
         }
     }
 
