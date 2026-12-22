@@ -34,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +61,7 @@ import com.dot.gallery.feature_node.presentation.albums.components.AlbumGroupCom
 import com.dot.gallery.feature_node.presentation.security.rememberBiometricState
 import com.dot.gallery.feature_node.presentation.util.AppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.launchWriteRequest
+import com.dot.gallery.feature_node.presentation.util.printWarning
 import com.dot.gallery.feature_node.presentation.util.rememberActivityResult
 import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.toastError
@@ -70,6 +70,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+// The media library can change while the write request or the move is in progress.
+private data class PendingMove<T : Media>(
+    val mediaList: List<T>,
+    val destinationPath: String,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,9 +90,18 @@ fun <T: Media> MoveMediaSheet(
     val toastError = toastError()
 
     val scope = rememberCoroutineScope()
-    val destinationPolicy = remember(mediaList) { AlbumDestinationPolicy(mediaList = mediaList) }
-    var progress by remember(mediaList) { mutableFloatStateOf(0f) }
-    var newPath by remember(mediaList) { mutableStateOf("") }
+    // When a photo disappears, the viewer passes the next one instead. It must not be moved.
+    val initialMediaIds = remember(sheetState.isVisible) {
+        mediaList.map { media -> media.id }.toSet()
+    }
+    val selectedMedia = remember(mediaList, initialMediaIds) {
+        mediaList.filter { media -> media.id in initialMediaIds }
+    }
+    val destinationPolicy = remember(selectedMedia) {
+        AlbumDestinationPolicy(mediaList = selectedMedia)
+    }
+    var progress by remember(sheetState.isVisible) { mutableStateOf<Float?>(null) }
+    var pendingMove by remember(sheetState.isVisible) { mutableStateOf<PendingMove<T>?>(null) }
 
     val newAlbumSheetState = rememberAppBottomSheetState()
     val securitySheetState = rememberAppBottomSheetState()
@@ -95,17 +110,19 @@ fun <T: Media> MoveMediaSheet(
 
     val doMove: () -> Unit = {
         scope.launch {
+            val (movedMedia, destinationPath) = pendingMove ?: return@launch
+            progress = 0f
             val done = async {
-                mediaList.forEachIndexed { index, it ->
-                    if (handler.moveMedia(media = it, newPath = newPath)) {
-                        val movedFilePath = newPath.trimEnd('/') + "/" + it.label
+                movedMedia.forEachIndexed { index, it ->
+                    if (handler.moveMedia(media = it, newPath = destinationPath)) {
+                        val movedFilePath = destinationPath.trimEnd('/') + "/" + it.label
                         MediaScannerConnection.scanFile(
                             context,
                             arrayOf(movedFilePath),
                             arrayOf(it.mimeType),
                             null
                         )
-                        progress = index.toFloat() / mediaList.size
+                        progress = (index + 1).toFloat() / movedMedia.size
                     } else {
                         return@async false
                     }
@@ -130,11 +147,21 @@ fun <T: Media> MoveMediaSheet(
 
     fun startMove(albumPath: String) {
         scope.launch(Dispatchers.Main) {
-            newPath = albumPath
-            request.launchWriteRequest(
-                mediaList.writeRequest(context.contentResolver),
-                doMove
-            )
+            if (selectedMedia.isEmpty()) {
+                toastError.show()
+                return@launch
+            }
+
+            val writeRequest = try {
+                selectedMedia.writeRequest(contentResolver = context.contentResolver)
+            } catch (exception: IllegalArgumentException) {
+                printWarning("Unable to request write access: ${exception.message}")
+                toastError.show()
+                return@launch
+            }
+
+            pendingMove = PendingMove(mediaList = selectedMedia, destinationPath = albumPath)
+            request.launchWriteRequest(request = writeRequest, onGranted = doMove)
         }
     }
 
@@ -181,7 +208,7 @@ fun <T: Media> MoveMediaSheet(
                 )
 
                 AnimatedVisibility(
-                    visible = progress == 0f,
+                    visible = progress == null,
                     enter = Constants.Animation.enterAnimation,
                     exit = Constants.Animation.exitAnimation
                 ) {
@@ -214,7 +241,7 @@ fun <T: Media> MoveMediaSheet(
                 }
 
                 AnimatedVisibility(
-                    visible = progress > 0f,
+                    visible = progress != null,
                     modifier = Modifier
                         .padding(32.dp)
                         .padding(bottom = 64.dp)
@@ -226,7 +253,7 @@ fun <T: Media> MoveMediaSheet(
                 ) {
                     CircularProgressIndicator(
                         progress = {
-                            progress
+                            progress ?: 0f
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -234,7 +261,7 @@ fun <T: Media> MoveMediaSheet(
 
                 val albumSize by rememberAlbumGridSize()
                 AnimatedVisibility(
-                    visible = progress == 0f,
+                    visible = progress == null,
                     enter = Constants.Animation.enterAnimation,
                     exit = Constants.Animation.exitAnimation
                 ) {
