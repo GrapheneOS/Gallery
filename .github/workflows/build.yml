@@ -15,19 +15,22 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: 21
-          cache: gradle
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2/repository/org/robolectric
+          # Each job needs different dependencies, so they must not share a cache
+          key: gradle-${{ github.job }}-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle.properties', '**/gradle-wrapper.properties', 'gradle/*.versions.toml') }}
+          restore-keys: gradle-${{ github.job }}-${{ runner.os }}-
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Build instrumentation tests
-        run: ./gradlew :app:assembleDebugAndroidTest --no-daemon
-
-      - name: Build with Gradle
-        run: ./gradlew :app:assembleDebug --no-daemon
-
   media-store-device-test:
-    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -40,7 +43,16 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: 21
-          cache: gradle
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          # Each job needs different dependencies, so they must not share a cache
+          key: gradle-${{ github.job }}-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle.properties', '**/gradle-wrapper.properties', 'gradle/*.versions.toml') }}
+          restore-keys: gradle-${{ github.job }}-${{ runner.os }}-
 
       - name: Enable KVM
         run: |
