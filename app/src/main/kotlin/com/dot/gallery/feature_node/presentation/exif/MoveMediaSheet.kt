@@ -1,8 +1,6 @@
 package com.dot.gallery.feature_node.presentation.exif
 
 import android.media.MediaScannerConnection
-import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
@@ -57,7 +55,7 @@ import com.dot.gallery.core.presentation.components.DragHandle
 import com.dot.gallery.core.presentation.components.SecurityInfoSheet
 import com.dot.gallery.feature_node.data.model.Album
 import com.dot.gallery.feature_node.data.model.Media
-import com.dot.gallery.feature_node.data.util.volume
+import com.dot.gallery.feature_node.data.util.AlbumDestinationPolicy
 import com.dot.gallery.feature_node.domain.model.AlbumGroupWithAlbums
 import com.dot.gallery.feature_node.domain.model.AlbumState
 import com.dot.gallery.feature_node.presentation.albums.components.AlbumComponent
@@ -84,14 +82,10 @@ fun <T: Media> MoveMediaSheet(
 ) {
     val handler = LocalMediaHandler.current
     val context = LocalContext.current
-    val hasFullMediaAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Environment.isExternalStorageManager() || MediaStore.canManageMedia(context)
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else true
     val toastError = toastError()
 
     val scope = rememberCoroutineScope()
+    val destinationPolicy = remember(mediaList) { AlbumDestinationPolicy(mediaList = mediaList) }
     var progress by remember(mediaList) { mutableFloatStateOf(0f) }
     var newPath by remember(mediaList) { mutableStateOf("") }
 
@@ -312,22 +306,10 @@ fun <T: Media> MoveMediaSheet(
                                 items = filteredGroupAlbums,
                                 key = { item -> "group_album_${item.id}" }
                             ) { item ->
-                                val mediaVolume = (mediaList.firstOrNull()?.volume ?: item.volume)
-                                val albumOwnership =
-                                    item.relativePath.substringBeforeLast("Android/media/", "allow")
-                                val mediaOwnership =
-                                    mediaList.firstOrNull()?.relativePath?.substringBeforeLast(
-                                        "Android/media/",
-                                        "allow"
-                                    ) ?: albumOwnership
-                                val mediaAlbum = mediaList.firstOrNull()?.albumLabel ?: item.label
                                 AlbumComponent(
                                     modifier = Modifier.animateItem(),
                                     album = item,
-                                    isEnabled = hasFullMediaAccess || (item.volume == mediaVolume
-                                            && albumOwnership == "allow"
-                                            && mediaOwnership == "allow"
-                                            && item.label != mediaAlbum),
+                                    isEnabled = destinationPolicy.canMoveTo(album = item),
                                     onItemClick = { album ->
                                         if (album.isLocked) {
                                             if (!biometricState.isSupported) {
@@ -348,7 +330,7 @@ fun <T: Media> MoveMediaSheet(
                                 item {
                                     AlbumComponent(
                                         album = Album.NewAlbum,
-                                        isEnabled = true,
+                                        isEnabled = destinationPolicy.canMoveToNewAlbum,
                                         onItemClick = {
                                             scope.launch(Dispatchers.Main) {
                                                 newAlbumSheetState.show()
@@ -373,21 +355,9 @@ fun <T: Media> MoveMediaSheet(
                                 items = filteredUngroupedAlbums,
                                 key = { item -> item.toString() }
                             ) { item ->
-                                val mediaVolume = (mediaList.firstOrNull()?.volume ?: item.volume)
-                                val albumOwnership =
-                                    item.relativePath.substringBeforeLast("Android/media/", "allow")
-                                val mediaOwnership =
-                                    mediaList.firstOrNull()?.relativePath?.substringBeforeLast(
-                                        "Android/media/",
-                                        "allow"
-                                    ) ?: albumOwnership
-                                val mediaAlbum = mediaList.firstOrNull()?.albumLabel ?: item.label
                                 AlbumComponent(
                                     album = item,
-                                    isEnabled = hasFullMediaAccess || (item.volume == mediaVolume
-                                            && albumOwnership == "allow"
-                                            && mediaOwnership == "allow"
-                                            && item.label != mediaAlbum),
+                                    isEnabled = destinationPolicy.canMoveTo(album = item),
                                     onItemClick = { album ->
                                         if (album.isLocked) {
                                             if (!biometricState.isSupported) {
@@ -413,15 +383,7 @@ fun <T: Media> MoveMediaSheet(
 
     AddAlbumSheet(
         sheetState = newAlbumSheetState,
-        onFinish = { newAlbum ->
-            scope.launch(Dispatchers.Main) {
-                newPath = if (hasFullMediaAccess) newAlbum else "Pictures/$newAlbum"
-                request.launchWriteRequest(
-                    mediaList.writeRequest(context.contentResolver),
-                    doMove
-                )
-            }
-        },
+        onFinish = { albumPath -> startMove(albumPath = albumPath) },
         onCancel = {
             if (newAlbumSheetState.isVisible) {
                 scope.launch(Dispatchers.Main) {
