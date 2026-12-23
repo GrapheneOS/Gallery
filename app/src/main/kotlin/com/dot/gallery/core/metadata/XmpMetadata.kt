@@ -19,6 +19,9 @@ private const val APPLE_PIXEL_DATA_NAMESPACE = "http://ns.apple.com/pixeldatainf
 /** Longer than any identifier or checksum, and shorter than any image. */
 private const val MIN_EMBEDDED_DATA_CHARS = 256
 
+/** Base64 in either alphabet, without the breaks between its lines. Words are shorter than this. */
+private val embeddedDataLine = Regex(pattern = "[A-Za-z0-9+/=_-]{32,}")
+
 /** Image decoders look some of these properties up by prefix rather than by namespace. */
 private val expectedPrefixes = mapOf(
     CAMERA_NAMESPACE to "GCamera",
@@ -138,15 +141,14 @@ private fun removablePropertyNames(metadata: XMPMeta, mode: MetadataRemovalMode)
 
 /** Depth maps, thumbnails and vendor data are stored as Base64, and can have their own metadata. */
 private fun canEmbeddedDataHoldPlace(value: String): Boolean {
-    val isEmbeddedData = value.length >= MIN_EMBEDDED_DATA_CHARS && value.all { character ->
-        character in 'A'..'Z' || character in 'a'..'z' || character in '0'..'9' || character in "+/=\r\n"
-    }
-    if (!isEmbeddedData) {
+    val embeddedDataChars = embeddedDataLine.findAll(input = value).sumOf { line -> line.value.length }
+    if (embeddedDataChars < MIN_EMBEDDED_DATA_CHARS) {
         return false
     }
 
     return try {
-        val data = Base64.getMimeDecoder().decode(value)
+        val standardAlphabet = value.replace(oldChar = '-', newChar = '+').replace(oldChar = '_', newChar = '/')
+        val data = Base64.getMimeDecoder().decode(standardAlphabet)
         !removeMetadata(source = data, mode = MetadataRemovalMode.LOCATION).contentEquals(data)
     } catch (_: IllegalArgumentException) {
         true
