@@ -8,7 +8,7 @@ enum class MetadataRemovalMode {
     LOCATION,
 }
 
-/** The file is not a JPEG, PNG or WebP image, or it holds a track that cannot be cleaned. */
+/** The file is not a JPEG, PNG or WebP image, or it holds a video that cannot be cleaned. */
 internal class UnsupportedMediaFormatException(message: String) : IOException(message)
 
 /** The file does not follow its format closely enough to be rewritten safely. */

@@ -1,6 +1,7 @@
 package com.dot.gallery.core.metadata
 
 import com.adobe.internal.xmp.XMPMetaFactory
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -85,6 +86,23 @@ internal class XmpMetadataTest {
     }
 
     @Test
+    fun filterLocation_embeddedImage_isKeptOnlyWithoutPlace() {
+        val plainImage = embeddedImage(image = jpeg(jpegSegment(marker = 0xFE, payload = ByteArray(300))))
+        val imageWithPlace = embeddedImage(image = jpeg(exifSegment(tiff = privateExif())))
+        val unknownData = embeddedImage(image = ByteArray(300) { index -> index.toByte() })
+
+        val kept = filterXmp(packet = plainImage, mode = MetadataRemovalMode.LOCATION)
+
+        assertSame(plainImage, kept)
+        for (packet in listOf(imageWithPlace, unknownData)) {
+            val filtered = requireNotNull(filterXmp(packet = packet, mode = MetadataRemovalMode.LOCATION))
+
+            assertFalse(filtered.contains(text = "GImage:Data"))
+            assertTrue(filtered.contains(text = AUTHOR))
+        }
+    }
+
+    @Test
     fun filter_entityDeclarationOrBrokenMarkup_isDropped() {
         val entity = "<!DOCTYPE x [<!ENTITY a \"b\">]>".toByteArray() + xmp(properties = XMP_AUTHOR)
         val broken = "<x:xmpmeta $PLACE".toByteArray()
@@ -92,6 +110,11 @@ internal class XmpMetadataTest {
         for (packet in listOf(entity, broken)) {
             assertNull(filterXmp(packet = packet, mode = MetadataRemovalMode.LOCATION))
         }
+    }
+
+    private fun embeddedImage(image: ByteArray): ByteArray {
+        val data = Base64.getEncoder().encodeToString(image)
+        return xmp(properties = "$XMP_AUTHOR<GImage:Data>$data</GImage:Data>")
     }
 
     companion object {

@@ -323,6 +323,22 @@ private fun cleanTrailer(source: ByteArray, start: Int, mode: MetadataRemovalMod
     return trailer.takeIf { hasMedia }
 }
 
+/** Returns a copy of the same length without metadata, or null when [image] is not a whole JPEG. */
+internal fun cleanEmbeddedImage(image: ByteArray): ByteArray? {
+    val cleaned = image.copyOf()
+    val end = when {
+        isJpeg(source = cleaned, offset = 0) -> {
+            cleanEmbeddedJpeg(media = cleaned, start = 0, mode = MetadataRemovalMode.ALL)
+        }
+
+        else -> null
+    }
+    return end?.let { imageEnd ->
+        cleaned.fill(element = 0, fromIndex = imageEnd)
+        cleaned
+    }
+}
+
 /** Returns the position after the image, or null when the bytes only look like one. */
 private fun cleanEmbeddedJpeg(media: ByteArray, start: Int, mode: MetadataRemovalMode): Int? {
     val image = try {
