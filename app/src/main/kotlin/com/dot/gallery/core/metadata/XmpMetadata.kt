@@ -21,6 +21,8 @@ private const val MIN_EMBEDDED_DATA_CHARS = 256
 
 /** Base64 in either alphabet, without the breaks between its lines. Words are shorter than this. */
 private val embeddedDataLine = Regex(pattern = "[A-Za-z0-9+/=_-]{32,}")
+private val embeddedDataText = Regex(pattern = "[A-Za-z0-9+/=_\\s-]+")
+private val whitespace = Regex(pattern = "\\s+")
 
 /** Image decoders look some of these properties up by prefix rather than by namespace. */
 private val expectedPrefixes = mapOf(
@@ -141,8 +143,8 @@ private fun removablePropertyNames(metadata: XMPMeta, mode: MetadataRemovalMode)
 
 /** Depth maps, thumbnails and vendor data are stored as Base64, and can have their own metadata. */
 private fun canEmbeddedDataHoldPlace(value: String): Boolean {
-    val embeddedDataChars = embeddedDataLine.findAll(input = value).sumOf { line -> line.value.length }
-    if (embeddedDataChars < MIN_EMBEDDED_DATA_CHARS) {
+    val longLineChars = embeddedDataLine.findAll(input = value).sumOf { line -> line.value.length }
+    if (longLineChars < MIN_EMBEDDED_DATA_CHARS && !isSplitIntoEqualLines(value = value)) {
         return false
     }
 
@@ -155,4 +157,15 @@ private fun canEmbeddedDataHoldPlace(value: String): Boolean {
     } catch (_: IOException) {
         true
     }
+}
+
+/** Encoders break Base64 at a fixed length, which words in a text do not have. */
+private fun isSplitIntoEqualLines(value: String): Boolean {
+    if (value.length < MIN_EMBEDDED_DATA_CHARS || !embeddedDataText.matches(input = value)) {
+        return false
+    }
+
+    val lines = value.trim().split(regex = whitespace)
+    return lines.sumOf { line -> line.length } >= MIN_EMBEDDED_DATA_CHARS &&
+            lines.dropLast(n = 1).all { line -> line.length == lines.first().length }
 }

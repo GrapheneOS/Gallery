@@ -127,14 +127,39 @@ internal class XmpMetadataTest {
     }
 
     @Test
+    fun filterLocation_embeddedImageInShortLines_isKeptOnlyWithoutPlace() {
+        val plainImage = jpeg(jpegSegment(marker = 0xFE, payload = ByteArray(300)))
+        val imageWithPlace = jpeg(exifSegment(tiff = privateExif()))
+
+        for (lineLength in listOf(16, 24)) {
+            for (separator in listOf("\n", "\n    ")) {
+                val (plainPacket, packetWithPlace) = listOf(plainImage, imageWithPlace).map { image ->
+                    val data = encode(image = image).chunked(size = lineLength).joinToString(separator = separator)
+                    xmp(properties = "$XMP_AUTHOR<GImage:Data>$separator$data$separator</GImage:Data>")
+                }
+
+                val kept = filterXmp(packet = plainPacket, mode = MetadataRemovalMode.LOCATION)
+                val filtered = filterXmp(packet = packetWithPlace, mode = MetadataRemovalMode.LOCATION)
+
+                assertSame(plainPacket, kept)
+                assertFalse(requireNotNull(filtered).contains(text = "GImage:Data"))
+                assertTrue(filtered.contains(text = AUTHOR))
+            }
+        }
+    }
+
+    @Test
     fun filterLocation_longDescription_isKept() {
-        val description = "A walk along the river with friends ".repeat(20) +
-                "https://example.org/albums/2024/summer-holiday-with-friends"
-        val packet = xmp(properties = "<dc:source>$description</dc:source>")
+        val words = "A walk along the river with friends ".repeat(20)
+        val link = "https://example.org/albums/2024/summer-holiday-with-friends"
 
-        val filtered = filterXmp(packet = packet, mode = MetadataRemovalMode.LOCATION)
+        for (description in listOf(words, words + link)) {
+            val packet = xmp(properties = "<dc:source>$description</dc:source>")
 
-        assertSame(packet, filtered)
+            val filtered = filterXmp(packet = packet, mode = MetadataRemovalMode.LOCATION)
+
+            assertSame(packet, filtered)
+        }
     }
 
     @Test
