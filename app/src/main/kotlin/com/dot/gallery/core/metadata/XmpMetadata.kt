@@ -5,6 +5,8 @@ import com.adobe.internal.xmp.XMPMeta
 import com.adobe.internal.xmp.XMPMetaFactory
 import com.adobe.internal.xmp.options.SerializeOptions
 import com.adobe.internal.xmp.properties.XMPPropertyInfo
+import java.io.IOException
+import java.util.Base64
 
 private const val CAMERA_NAMESPACE = "http://ns.google.com/photos/1.0/camera/"
 private const val CONTAINER_NAMESPACE = "http://ns.google.com/photos/1.0/container/"
@@ -13,6 +15,9 @@ private const val PANORAMA_NAMESPACE = "http://ns.google.com/photos/1.0/panorama
 private const val GAIN_MAP_NAMESPACE = "http://ns.adobe.com/hdr-gain-map/1.0/"
 private const val APPLE_GAIN_MAP_NAMESPACE = "http://ns.apple.com/HDRGainMap/1.0/"
 private const val APPLE_PIXEL_DATA_NAMESPACE = "http://ns.apple.com/pixeldatainfo/1.0/"
+
+/** Longer than any identifier or checksum, and shorter than any image. */
+private const val MIN_EMBEDDED_DATA_CHARS = 256
 
 /** Image decoders look some of these properties up by prefix rather than by namespace. */
 private val expectedPrefixes = mapOf(
@@ -114,13 +119,14 @@ private fun registerExpectedPrefixes() {
 private fun removablePropertyNames(metadata: XMPMeta, mode: MetadataRemovalMode): Set<String> {
     val names = mutableSetOf<String>()
     for (node in metadata.iterator()) {
-        val path = (node as XMPPropertyInfo).path.orEmpty()
+        val property = node as XMPPropertyInfo
+        val path = property.path.orEmpty()
         val topLevelName = path.substringBefore('/').substringBefore('[')
         val isRemovable = when (mode) {
             MetadataRemovalMode.ALL -> !functionalProperties.matches(topLevelName)
             MetadataRemovalMode.LOCATION -> {
                 val leafName = path.substringAfterLast('/').substringBefore('[').substringAfter(':')
-                isLocationName(name = leafName)
+                isLocationName(name = leafName) || canEmbeddedDataHoldPlace(value = property.value.orEmpty())
             }
         }
         if (path.isNotEmpty() && isRemovable) {
@@ -128,4 +134,23 @@ private fun removablePropertyNames(metadata: XMPMeta, mode: MetadataRemovalMode)
         }
     }
     return names
+}
+
+/** Depth maps, thumbnails and vendor data are stored as Base64, and can have their own metadata. */
+private fun canEmbeddedDataHoldPlace(value: String): Boolean {
+    val isEmbeddedData = value.length >= MIN_EMBEDDED_DATA_CHARS && value.all { character ->
+        character in 'A'..'Z' || character in 'a'..'z' || character in '0'..'9' || character in "+/=\r\n"
+    }
+    if (!isEmbeddedData) {
+        return false
+    }
+
+    return try {
+        val data = Base64.getMimeDecoder().decode(value)
+        !removeMetadata(source = data, mode = MetadataRemovalMode.LOCATION).contentEquals(data)
+    } catch (_: IllegalArgumentException) {
+        true
+    } catch (_: IOException) {
+        true
+    }
 }

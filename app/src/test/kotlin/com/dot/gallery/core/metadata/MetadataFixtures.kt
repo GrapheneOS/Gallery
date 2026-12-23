@@ -146,6 +146,7 @@ internal fun xmp(properties: String): ByteArray {
                     " xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\"" +
                     " xmlns:Iptc4xmpExt=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\"" +
                     " xmlns:GCamera=\"http://ns.google.com/photos/1.0/camera/\"" +
+                    " xmlns:GImage=\"http://ns.google.com/photos/1.0/image/\"" +
                     " xmlns:Container=\"http://ns.google.com/photos/1.0/container/\"" +
                     " xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\"" +
                     " xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\">" +
