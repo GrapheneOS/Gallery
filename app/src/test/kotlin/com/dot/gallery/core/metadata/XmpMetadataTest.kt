@@ -103,6 +103,41 @@ internal class XmpMetadataTest {
     }
 
     @Test
+    fun filterLocation_embeddedImageInAnySpelling_isKeptOnlyWithoutPlace() {
+        val plainImage = jpeg(jpegSegment(marker = 0xFE, payload = ByteArray(300) { -1 }))
+        val imageWithPlace = jpeg(
+            jpegSegment(marker = 0xFE, payload = ByteArray(300) { -1 }),
+            exifSegment(tiff = privateExif()),
+        )
+
+        val plainPackets = embeddedImageSpellings(image = plainImage)
+        val dataUri = "data:image/jpeg;base64,${encode(image = imageWithPlace)}"
+        val packetsWithPlace = embeddedImageSpellings(image = imageWithPlace) +
+                xmp(properties = "$XMP_AUTHOR<GImage:Data>$dataUri</GImage:Data>")
+
+        for (packet in plainPackets) {
+            assertSame(packet, filterXmp(packet = packet, mode = MetadataRemovalMode.LOCATION))
+        }
+        for (packet in packetsWithPlace) {
+            val filtered = requireNotNull(filterXmp(packet = packet, mode = MetadataRemovalMode.LOCATION))
+
+            assertFalse(filtered.contains(text = "GImage:Data"))
+            assertTrue(filtered.contains(text = AUTHOR))
+        }
+    }
+
+    @Test
+    fun filterLocation_longDescription_isKept() {
+        val description = "A walk along the river with friends ".repeat(20) +
+                "https://example.org/albums/2024/summer-holiday-with-friends"
+        val packet = xmp(properties = "<dc:source>$description</dc:source>")
+
+        val filtered = filterXmp(packet = packet, mode = MetadataRemovalMode.LOCATION)
+
+        assertSame(packet, filtered)
+    }
+
+    @Test
     fun filter_entityDeclarationOrBrokenMarkup_isDropped() {
         val entity = "<!DOCTYPE x [<!ENTITY a \"b\">]>".toByteArray() + xmp(properties = XMP_AUTHOR)
         val broken = "<x:xmpmeta $PLACE".toByteArray()
@@ -113,8 +148,22 @@ internal class XmpMetadataTest {
     }
 
     private fun embeddedImage(image: ByteArray): ByteArray {
-        val data = Base64.getEncoder().encodeToString(image)
-        return xmp(properties = "$XMP_AUTHOR<GImage:Data>$data</GImage:Data>")
+        return xmp(properties = "$XMP_AUTHOR<GImage:Data>${encode(image = image)}</GImage:Data>")
+    }
+
+    /** Indented, with the URL-safe alphabet, and in an attribute, where line breaks are read as spaces. */
+    private fun embeddedImageSpellings(image: ByteArray): List<ByteArray> {
+        val lines = encode(image = image).chunked(size = 76)
+        val urlSafe = Base64.getUrlEncoder().encodeToString(image)
+        return listOf(
+            "<GImage:Data>${lines.joinToString(separator = "\n\t  ")}</GImage:Data>",
+            "<GImage:Data>$urlSafe</GImage:Data>",
+            "<GImage:Item GImage:Data=\"${lines.joinToString(separator = "\n")}\"/>",
+        ).map { property -> xmp(properties = XMP_AUTHOR + property) }
+    }
+
+    private fun encode(image: ByteArray): String {
+        return Base64.getEncoder().encodeToString(image)
     }
 
     companion object {
