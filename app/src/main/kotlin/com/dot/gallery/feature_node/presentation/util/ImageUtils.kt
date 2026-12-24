@@ -39,6 +39,7 @@ import com.dot.gallery.core.util.SdkCompat
 import com.dot.gallery.feature_node.data.model.Media
 import com.dot.gallery.feature_node.data.model.MediaMetadata
 import com.dot.gallery.feature_node.data.util.getUri
+import com.dot.gallery.feature_node.data.util.isVideo
 import com.dot.gallery.feature_node.domain.model.InfoRow
 import com.dot.gallery.feature_node.presentation.mediaview.components.retrieveMetadata
 
@@ -229,10 +230,11 @@ fun <T : Media> Context.shareMedia(media: T): Boolean {
 }
 
 fun <T : Media> Context.shareMedia(mediaList: List<T>): Boolean {
-    val mimeTypes =
-        if (mediaList.find { it.duration != null } != null) {
-            if (mediaList.find { it.duration == null } != null) "video/*,image/*" else "video/*"
-        } else "image/*"
+    val mimeTypes = when {
+        mediaList.none { it.isVideo } -> "image/*"
+        mediaList.all { it.isVideo } -> "video/*"
+        else -> "video/*,image/*"
+    }
 
     val shareCompat = ShareCompat
         .IntentBuilder(this)

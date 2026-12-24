@@ -827,6 +827,7 @@
     <string name="help_cat_accessibility">Accessibility &amp; advanced</string>
 
     <string name="image_load_failed" tools:ignore="MissingTranslation">Couldn’t load this image</string>
+    <string name="video_load_failed" tools:ignore="MissingTranslation">Couldn’t play this video</string>
     <string name="retry" tools:ignore="MissingTranslation">Retry</string>
     <string name="ai_media_analysis" tools:ignore="MissingTranslation">AI media analysis</string>
     <string name="ai_media_analysis_disabled_summary" tools:ignore="MissingTranslation">Off by default. Enable local semantic search and media categories. Your library will be analysed only on this device.</string>
