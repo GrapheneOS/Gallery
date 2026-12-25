@@ -8,7 +8,6 @@ package com.dot.gallery.feature_node.data.repository
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
@@ -28,7 +27,6 @@ import com.dot.gallery.core.util.MediaStoreBuckets
 import com.dot.gallery.core.util.SdkCompat
 import com.dot.gallery.core.util.ext.mapAsResource
 import com.dot.gallery.core.util.ext.renameMedia
-import com.dot.gallery.core.util.ext.saveImage
 import com.dot.gallery.core.util.ext.updateImageDescription
 import com.dot.gallery.core.util.ext.updateMedia
 import com.dot.gallery.core.util.ext.updateMediaExif
@@ -195,14 +193,6 @@ interface MediaRepository {
         media: T,
         description: String
     ): Boolean
-
-    suspend fun saveImage(
-        bitmap: Bitmap,
-        format: Bitmap.CompressFormat,
-        mimeType: String,
-        relativePath: String,
-        displayName: String
-    ): Uri?
 
     fun getTimelineSettings(): Flow<TimelineSettings?>
 
@@ -816,14 +806,6 @@ internal class MediaRepositoryImpl(
             )
         }
     }
-
-    override suspend fun saveImage(
-        bitmap: Bitmap,
-        format: Bitmap.CompressFormat,
-        mimeType: String,
-        relativePath: String,
-        displayName: String
-    ) = contentResolver.saveImage(bitmap, format, mimeType, relativePath, displayName)
 
     override fun getTimelineSettings(): Flow<TimelineSettings?> =
         database.getMediaDao().getTimelineSettings()

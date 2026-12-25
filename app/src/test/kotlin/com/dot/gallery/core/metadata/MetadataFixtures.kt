@@ -225,6 +225,47 @@ internal fun mp4Box(type: String, payload: ByteArray): ByteArray {
     return intBytes(value = payload.size + 8) + type.toByteArray(Charsets.ISO_8859_1) + payload
 }
 
+/** Without a picture: only the boxes that lead to the EXIF block. */
+internal fun heic(tiff: ByteArray): ByteArray {
+    val exif = intBytes(value = 6) + "Exif\u0000\u0000".toByteArray() + tiff
+    val brands = "heic".toByteArray() + intBytes(value = 0) + "mif1heic".toByteArray()
+    val fileType = mp4Box(type = "ftyp", payload = brands)
+    val handler = mp4Box(
+        type = "hdlr",
+        payload = ByteArray(size = 8) + "pict".toByteArray() + ByteArray(size = 13),
+    )
+    val itemInfo = mp4Box(
+        type = "iinf",
+        payload = intBytes(value = 0) +
+                shortBytes(value = 1) +
+                mp4Box(
+                    type = "infe",
+                    payload = intBytes(value = 0x02000000) +
+                            shortBytes(value = 1) +
+                            shortBytes(value = 0) +
+                            "Exif\u0000".toByteArray(),
+                ),
+    )
+
+    fun metadata(exifOffset: Int): ByteArray {
+        val itemLocation = intBytes(value = 0) +
+                shortBytes(value = 0x4400) +
+                shortBytes(value = 1) +
+                shortBytes(value = 1) +
+                shortBytes(value = 0) +
+                shortBytes(value = 1) +
+                intBytes(value = exifOffset) +
+                intBytes(value = exif.size)
+        return mp4Box(
+            type = "meta",
+            payload = intBytes(value = 0) + handler + itemInfo + mp4Box(type = "iloc", payload = itemLocation),
+        )
+    }
+
+    val exifOffset = fileType.size + metadata(exifOffset = 0).size + 8
+    return fileType + metadata(exifOffset = exifOffset) + mp4Box(type = "mdat", payload = exif)
+}
+
 internal fun shortBytes(value: Int, order: ByteOrder = ByteOrder.BIG_ENDIAN): ByteArray {
     return ByteBuffer.allocate(2).order(order).putShort(value.toShort()).array()
 }

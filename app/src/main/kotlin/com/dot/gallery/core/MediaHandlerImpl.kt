@@ -1,7 +1,6 @@
 package com.dot.gallery.core
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
@@ -89,14 +88,6 @@ class MediaHandlerImpl @Inject constructor(
         media: T,
         description: String
     ): Boolean = repository.updateMediaDescription(media, description)
-
-    override suspend fun saveImage(
-        bitmap: Bitmap,
-        format: Bitmap.CompressFormat,
-        mimeType: String,
-        relativePath: String,
-        displayName: String
-    ): Uri? = repository.saveImage(bitmap, format, mimeType, relativePath, displayName)
 
     override suspend fun getCategoryForMediaId(mediaId: Long): String? =
         repository.getCategoryForMediaId(mediaId)

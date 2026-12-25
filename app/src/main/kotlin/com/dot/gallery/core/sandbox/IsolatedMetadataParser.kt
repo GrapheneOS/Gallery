@@ -24,6 +24,7 @@ import android.os.Messenger
 import android.os.ParcelFileDescriptor
 import com.dot.gallery.core.metadata.MetadataRemovalMode
 import com.dot.gallery.core.metadata.UnsupportedMediaFormatException
+import com.dot.gallery.core.metadata.captureDetailTags
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_ERROR
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_IS_UNSUPPORTED
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_IS_VIDEO
@@ -35,12 +36,14 @@ import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_REMOVA
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_IMAGE
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_RAW_METADATA
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_VIDEO
+import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_READ_CAPTURE_DETAILS
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_REMOVE_METADATA
 import com.dot.gallery.feature_node.presentation.exif.MetadataDirectory
 import com.dot.gallery.feature_node.presentation.exif.MetadataTag
 import com.dot.gallery.feature_node.presentation.util.printDebug
 import com.dot.gallery.feature_node.presentation.util.printWarning
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.Executors
 import kotlin.time.Duration
@@ -380,14 +383,7 @@ class IsolatedMetadataParser(private val context: Context) {
         mode: MetadataRemovalMode,
     ) {
         withContext(Dispatchers.IO) {
-            val connection = bindPerFile(mediaId = mediaId)
-            if (connection == null) {
-                ensureBound()
-            }
-            try {
-                val messenger = connection?.messenger
-                    ?: serviceMessenger
-                    ?: throw IOException("The metadata service is not available")
+            withPerFileMessenger(mediaId = mediaId) { messenger ->
                 val request = Bundle().apply {
                     putParcelable(
                         KEY_PFD,
@@ -411,9 +407,53 @@ class IsolatedMetadataParser(private val context: Context) {
                 if (reply.getBoolean(KEY_IS_UNSUPPORTED)) {
                     throw UnsupportedMediaFormatException("Metadata of this file cannot be removed")
                 }
-            } finally {
-                connection?.let(::unbindPerFile)
             }
+        }
+    }
+
+    /**
+     * Returns the values of [captureDetailTags] that the image has.
+     *
+     * @throws IOException when the image could not be read
+     * @throws OperationCanceledException when the provider of the image cancelled opening it
+     */
+    internal suspend fun readCaptureDetails(uri: Uri, mediaId: Long): Map<String, String> {
+        return withContext(Dispatchers.IO) {
+            withPerFileMessenger(mediaId = mediaId) { messenger ->
+                val image = context.openMetadataFileDescriptor(uri = uri)
+                    ?: throw FileNotFoundException("Could not open $uri")
+                val reply = sendAndReceive(
+                    messenger = messenger,
+                    what = MSG_READ_CAPTURE_DETAILS,
+                    data = Bundle().apply { putParcelable(KEY_PFD, image) },
+                    timeout = captureDetailsTimeout,
+                ) ?: throw IOException("The metadata service could not read the file")
+
+                // The file may have taken the service over, so only the expected tags are used.
+                captureDetailTags
+                    .mapNotNull { tag -> reply.getString(tag)?.let { value -> tag to value } }
+                    .toMap()
+            }
+        }
+    }
+
+    /** Falls back to the shared isolated process when a separate one cannot be started. */
+    private suspend fun <Result> withPerFileMessenger(
+        mediaId: Long,
+        block: suspend (Messenger) -> Result,
+    ): Result {
+        val connection = bindPerFile(mediaId = mediaId)
+        if (connection == null) {
+            ensureBound()
+        }
+
+        try {
+            val messenger = connection?.messenger
+                ?: serviceMessenger
+                ?: throw IOException("The metadata service is not available")
+            return block(messenger)
+        } finally {
+            connection?.let(::unbindPerFile)
         }
     }
 
@@ -502,6 +542,9 @@ class IsolatedMetadataParser(private val context: Context) {
 
         /** Reading a file of the largest accepted size and decoding it twice takes a while. */
         private val removalTimeout = 60_000.milliseconds
+
+        /** The editor can't be closed while it waits for the details. */
+        private val captureDetailsTimeout = 10_000.milliseconds
     }
 }
 

@@ -1,6 +1,5 @@
 package com.dot.gallery.core
 
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
@@ -51,14 +50,6 @@ interface MediaHandler {
     suspend fun <T : Media> removeMetadata(media: T, mode: MetadataRemovalMode)
 
     suspend fun <T: Media> updateMediaDescription(media: T, description: String): Boolean
-
-    suspend fun saveImage(
-        bitmap: Bitmap,
-        format: Bitmap.CompressFormat,
-        mimeType: String,
-        relativePath: String,
-        displayName: String
-    ): Uri?
 
     suspend fun getCategoryForMediaId(mediaId: Long): String?
 

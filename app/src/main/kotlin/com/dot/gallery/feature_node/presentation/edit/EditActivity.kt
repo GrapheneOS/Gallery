@@ -84,6 +84,7 @@ class EditActivity : ComponentActivity() {
                     val targetImage by viewModel.targetBitmap.collectAsStateWithLifecycle()
                     val uri by viewModel.uri.collectAsStateWithLifecycle()
                     val appliedAdjustments by viewModel.appliedAdjustments.collectAsStateWithLifecycle()
+                    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
                     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
                     val previewMatrix by viewModel.previewMatrix.collectAsStateWithLifecycle()
                     val previewRotation by viewModel.previewRotation.collectAsStateWithLifecycle()
@@ -110,6 +111,7 @@ class EditActivity : ComponentActivity() {
 
                     EditScreen2(
                         isChanged = appliedAdjustments.isNotEmpty(),
+                        isLoading = isLoading,
                         isSaving = isSaving,
                         isProcessing = isProcessing,
                         currentImage = currentImage,

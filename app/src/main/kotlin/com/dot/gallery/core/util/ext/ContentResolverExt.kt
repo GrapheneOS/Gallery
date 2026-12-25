@@ -228,20 +228,6 @@ suspend fun ContentResolver.restoreImage(
     displayName
 )
 
-suspend fun ContentResolver.saveImage(
-    bitmap: Bitmap,
-    format: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG,
-    mimeType: String = "image/png",
-    relativePath: String = Environment.DIRECTORY_PICTURES,
-    displayName: String
-): Uri? = saveBitmap(
-    bitmap,
-    format,
-    mimeType,
-    relativePath,
-    displayName
-)
-
 private suspend fun ContentResolver.saveBitmap(
     bitmap: Bitmap,
     format: Bitmap.CompressFormat,

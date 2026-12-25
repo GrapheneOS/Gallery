@@ -20,10 +20,12 @@ import android.system.Os
 import android.system.OsConstants
 import com.dot.gallery.core.metadata.MetadataRemovalMode
 import com.dot.gallery.core.metadata.UnsupportedMediaFormatException
+import com.dot.gallery.core.metadata.readCaptureDetails
 import com.dot.gallery.core.metadata.removeMetadataVerified
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_IMAGE
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_RAW_METADATA
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_VIDEO
+import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_READ_CAPTURE_DETAILS
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_REMOVE_METADATA
 import com.drew.imaging.ImageMetadataReader
 import com.drew.metadata.Metadata
@@ -45,7 +47,7 @@ import java.io.IOException
  *
  * Communication is via [Messenger] IPC:
  * - Client sends a [Message] with [MSG_PARSE_IMAGE], [MSG_PARSE_VIDEO], [MSG_PARSE_RAW_METADATA],
- *   or [MSG_REMOVE_METADATA]
+ *   [MSG_REMOVE_METADATA], or [MSG_READ_CAPTURE_DETAILS]
  * - Data is passed as a [ParcelFileDescriptor] in the message Bundle
  * - Service replies via [Message.replyTo] with a result Bundle
  */
@@ -75,6 +77,7 @@ class IsolatedMetadataService : Service() {
                     MSG_PARSE_VIDEO -> parseVideoMetadata(data)
                     MSG_PARSE_RAW_METADATA -> parseRawMetadata(data)
                     MSG_REMOVE_METADATA -> removeMetadata(input = data)
+                    MSG_READ_CAPTURE_DETAILS -> readCaptureDetails(input = data)
                     else -> Bundle().apply { putBoolean(KEY_ERROR, true) }
                 }
             } catch (e: Exception) {
@@ -113,6 +116,22 @@ class IsolatedMetadataService : Service() {
             result.putBoolean(KEY_IS_UNSUPPORTED, true)
         }
         return result
+    }
+
+    // ── Capture details for edited copies ─────────────────────────────────
+
+    private fun readCaptureDetails(input: Bundle): Bundle {
+        val source = input.getParcelable(KEY_PFD, ParcelFileDescriptor::class.java)
+            ?: throw IOException("Incomplete request to read capture details")
+        val details = ParcelFileDescriptor.AutoCloseInputStream(source).use { inputStream ->
+            readCaptureDetails(image = inputStream)
+        }
+
+        return Bundle().apply {
+            for ((tag, value) in details) {
+                putString(tag, value)
+            }
+        }
     }
 
     // ── Image EXIF/XMP parsing (metadata-extractor) ───────────────────────
@@ -458,6 +477,7 @@ class IsolatedMetadataService : Service() {
         const val MSG_PARSE_VIDEO = 2
         const val MSG_PARSE_RAW_METADATA = 3
         const val MSG_REMOVE_METADATA = 4
+        const val MSG_READ_CAPTURE_DETAILS = 5
 
         // Bundle keys — input
         const val KEY_PFD = "pfd"

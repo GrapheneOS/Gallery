@@ -1,6 +1,5 @@
 package com.dot.gallery.feature_node.presentation.util
 
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
@@ -121,14 +120,6 @@ class MockedMediaHandler: MediaHandler {
         media: T,
         description: String
     ): Boolean = false
-
-    override suspend fun saveImage(
-        bitmap: Bitmap,
-        format: Bitmap.CompressFormat,
-        mimeType: String,
-        relativePath: String,
-        displayName: String
-    ): Uri? = null
 
     override suspend fun getCategoryForMediaId(mediaId: Long): String? = null
     override fun getClassifiedMediaCountAtCategory(category: String): Flow<Int> = emptyFlow()
