@@ -154,7 +154,7 @@ internal class UpstreamUiDeviceTest {
         ActivityScenario.launch<EditActivity>(intent).use { scenario ->
             lateinit var viewModel: EditViewModel
             scenario.onActivity { activity -> viewModel = ViewModelProvider(activity)[EditViewModel::class.java] }
-            waitUntil { !viewModel.isSaving.value && viewModel.currentBitmap.value != null }
+            waitUntil { !viewModel.isLoading.value && viewModel.currentBitmap.value != null }
             clickLabel(context.getString(R.string.markup))
             clickLabel(context.getString(R.string.type_stylus))
             waitUntil { findLabel(context.getString(R.string.editor_cancel_markup)) != null }
@@ -192,7 +192,7 @@ internal class UpstreamUiDeviceTest {
         ActivityScenario.launch<EditActivity>(intent).use { scenario ->
             lateinit var viewModel: EditViewModel
             scenario.onActivity { activity -> viewModel = ViewModelProvider(activity)[EditViewModel::class.java] }
-            waitUntil { !viewModel.isSaving.value && viewModel.currentBitmap.value != null }
+            waitUntil { !viewModel.isLoading.value && viewModel.currentBitmap.value != null }
             clickLabel(context.getString(R.string.editor_aspect_ratio))
             clickLabel(context.getString(R.string.aspect_square))
             SystemClock.sleep(700)
@@ -211,11 +211,11 @@ internal class UpstreamUiDeviceTest {
         ActivityScenario.launch<EditActivity>(intent).use { scenario ->
             lateinit var viewModel: EditViewModel
             scenario.onActivity { activity -> viewModel = ViewModelProvider(activity)[EditViewModel::class.java] }
-            waitUntil { viewModel.loadFailed.value && !viewModel.isSaving.value }
+            waitUntil { viewModel.loadFailed.value && !viewModel.isLoading.value }
             waitUntil { findLabel(context.getString(R.string.retry)) != null }
             assertTrue(viewModel.currentBitmap.value == null)
             clickLabel(context.getString(R.string.retry))
-            waitUntil { viewModel.loadFailed.value && !viewModel.isSaving.value }
+            waitUntil { viewModel.loadFailed.value && !viewModel.isLoading.value }
         }
     }
 

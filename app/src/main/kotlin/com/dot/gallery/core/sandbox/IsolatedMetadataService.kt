@@ -18,9 +18,15 @@ import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import com.dot.gallery.core.metadata.MetadataRemovalMode
+import com.dot.gallery.core.metadata.UnsupportedMediaFormatException
+import com.dot.gallery.core.metadata.readCaptureDetails
+import com.dot.gallery.core.metadata.removeMetadataVerified
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_IMAGE
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_RAW_METADATA
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_PARSE_VIDEO
+import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_READ_CAPTURE_DETAILS
+import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.MSG_REMOVE_METADATA
 import com.drew.imaging.ImageMetadataReader
 import com.drew.metadata.Metadata
 import com.drew.metadata.mov.media.QuickTimeVideoDirectory
@@ -30,6 +36,7 @@ import com.drew.metadata.exif.ExifSubIFDDirectory
 import com.drew.metadata.exif.GpsDirectory
 import com.drew.metadata.xmp.XmpDirectory
 import java.io.FileInputStream
+import java.io.IOException
 
 /**
  * Isolated-process service for metadata parsing.
@@ -39,7 +46,8 @@ import java.io.FileInputStream
  * the attacker cannot reach the user's media library or network.
  *
  * Communication is via [Messenger] IPC:
- * - Client sends a [Message] with [MSG_PARSE_IMAGE], [MSG_PARSE_VIDEO], or [MSG_PARSE_RAW_METADATA]
+ * - Client sends a [Message] with [MSG_PARSE_IMAGE], [MSG_PARSE_VIDEO], [MSG_PARSE_RAW_METADATA],
+ *   [MSG_REMOVE_METADATA], or [MSG_READ_CAPTURE_DETAILS]
  * - Data is passed as a [ParcelFileDescriptor] in the message Bundle
  * - Service replies via [Message.replyTo] with a result Bundle
  */
@@ -68,6 +76,8 @@ class IsolatedMetadataService : Service() {
                     MSG_PARSE_IMAGE -> parseImageMetadata(data)
                     MSG_PARSE_VIDEO -> parseVideoMetadata(data)
                     MSG_PARSE_RAW_METADATA -> parseRawMetadata(data)
+                    MSG_REMOVE_METADATA -> removeMetadata(input = data)
+                    MSG_READ_CAPTURE_DETAILS -> readCaptureDetails(input = data)
                     else -> Bundle().apply { putBoolean(KEY_ERROR, true) }
                 }
             } catch (e: Exception) {
@@ -81,6 +91,45 @@ class IsolatedMetadataService : Service() {
                 replyTo.send(reply)
             } catch (_: Exception) {
                 // Client is gone
+            }
+        }
+    }
+
+    // ── Metadata removal ──────────────────────────────────────────────────
+
+    private fun removeMetadata(input: Bundle): Bundle {
+        val source = input.getParcelable(KEY_PFD, ParcelFileDescriptor::class.java)
+        val destination = input.getParcelable(KEY_OUTPUT_PFD, ParcelFileDescriptor::class.java)
+        val mode = MetadataRemovalMode.entries.find { it.name == input.getString(KEY_REMOVAL_MODE) }
+        if (source == null || destination == null || mode == null) {
+            throw IOException("Incomplete request to remove metadata")
+        }
+
+        val result = Bundle()
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(source).use { inputStream ->
+                ParcelFileDescriptor.AutoCloseOutputStream(destination).use { outputStream ->
+                    removeMetadataVerified(input = inputStream, output = outputStream, mode = mode)
+                }
+            }
+        } catch (_: UnsupportedMediaFormatException) {
+            result.putBoolean(KEY_IS_UNSUPPORTED, true)
+        }
+        return result
+    }
+
+    // ── Capture details for edited copies ─────────────────────────────────
+
+    private fun readCaptureDetails(input: Bundle): Bundle {
+        val source = input.getParcelable(KEY_PFD, ParcelFileDescriptor::class.java)
+            ?: throw IOException("Incomplete request to read capture details")
+        val details = ParcelFileDescriptor.AutoCloseInputStream(source).use { inputStream ->
+            readCaptureDetails(image = inputStream)
+        }
+
+        return Bundle().apply {
+            for ((tag, value) in details) {
+                putString(tag, value)
             }
         }
     }
@@ -427,11 +476,15 @@ class IsolatedMetadataService : Service() {
         const val MSG_PARSE_IMAGE = 1
         const val MSG_PARSE_VIDEO = 2
         const val MSG_PARSE_RAW_METADATA = 3
+        const val MSG_REMOVE_METADATA = 4
+        const val MSG_READ_CAPTURE_DETAILS = 5
 
         // Bundle keys — input
         const val KEY_PFD = "pfd"
         const val KEY_LABEL = "label"
         const val KEY_IS_VIDEO = "is_video"
+        const val KEY_OUTPUT_PFD = "output_pfd"
+        const val KEY_REMOVAL_MODE = "removal_mode"
 
         // Bundle keys — output (image EXIF)
         const val KEY_IMAGE_DESCRIPTION = "image_description"
@@ -468,6 +521,7 @@ class IsolatedMetadataService : Service() {
 
         // Bundle keys — error
         const val KEY_ERROR = "error"
+        const val KEY_IS_UNSUPPORTED = "is_unsupported"
         const val KEY_ERROR_MESSAGE = "error_message"
 
         // Feature flag detection constants (mirrored from MediaMetadata companion)

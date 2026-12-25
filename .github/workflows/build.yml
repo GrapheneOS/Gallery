@@ -61,7 +61,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run MediaStore paging test
+      - name: Run MediaStore tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 36
@@ -69,5 +69,5 @@ jobs:
           disable-animations: true
           script: >-
             ./gradlew :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.dot.gallery.feature_node.data.data_source.mediastore.queries.MediaFlowPagingDeviceTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.dot.gallery.feature_node.data.data_source.mediastore.queries.MediaFlowPagingDeviceTest,com.dot.gallery.feature_node.data.repository.EditedImageRepositoryDeviceTest
             --no-daemon

@@ -69,6 +69,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
@@ -104,6 +105,7 @@ import dev.chrisbanes.haze.hazeSource
 fun EditScreen2(
     canSave: Boolean = true,
     isChanged: Boolean = false,
+    isLoading: Boolean = false,
     isSaving: Boolean = false,
     isProcessing: Boolean = false,
     currentImage: Bitmap?,
@@ -206,8 +208,14 @@ fun EditScreen2(
         cropState = cropState.copy(showCropper = shouldShowCropper)
     }
 
+    val isWorking = isLoading || isSaving
+    val isBusy = isWorking || requestMarkupApply
+    val isBlurred = isBusy || cropState.isCropping
     val animatedBlurRadius by animateDpAsState(
-        if (isSaving || cropState.isCropping || requestMarkupApply) 50.dp else 0.dp,
+        when {
+            isBlurred -> 50.dp
+            else -> 0.dp
+        },
         label = "animatedBlurRadius"
     )
 
@@ -232,7 +240,12 @@ fun EditScreen2(
             modifier = Modifier
                 .hazeSource(LocalHazeState.current)
                 .fillMaxSize()
-                .then(if (isSaving || cropState.isCropping || requestMarkupApply) Modifier.blur(animatedBlurRadius) else Modifier)
+                .then(
+                    when {
+                        isBlurred -> Modifier.blur(animatedBlurRadius)
+                        else -> Modifier
+                    }
+                )
                 .background(Color.Black)
                 .systemBarsPadding()
         ) {
@@ -261,6 +274,7 @@ fun EditScreen2(
                             if (showingEditorScreen || isOnTopLevelTab) onClose()
                             else navController.popBackStack()
                         },
+                        enabled = !isSaving,
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
@@ -314,9 +328,12 @@ fun EditScreen2(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val hasResult = isChanged && canSave
+                    val canStart = !isProcessing && !isSaving
+
                     Button(
                         onClick = onSaveCopy,
-                        enabled = isChanged && canSave && !isProcessing,
+                        enabled = hasResult && canStart,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -812,14 +829,21 @@ fun EditScreen2(
 
         // Loading overlay
         AnimatedVisibility(
-            visible = isSaving || requestMarkupApply,
+            visible = isBusy,
             enter = enterAnimation,
             exit = exitAnimation
         ) {
             Box(
                 modifier = Modifier
                     .background(color = Color.Black.copy(alpha = 0.4f))
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    // Keeps touches from the editor below: changes made now would not be saved.
+                    .then(
+                        when {
+                            isSaving -> Modifier.pointerInput(Unit) {}
+                            else -> Modifier
+                        }
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
@@ -851,5 +875,8 @@ fun EditScreen2(
                 }
             )
         }
+
+        // Leaving would cancel the save. Registered last to take over from the handlers above.
+        BackHandler(enabled = isSaving) {}
     }
 }

@@ -3,7 +3,6 @@ package com.dot.gallery.feature_node.presentation.edit
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Environment
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ColorMatrix
@@ -15,10 +14,10 @@ import androidx.lifecycle.viewModelScope
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.request.FutureTarget
-import com.dot.gallery.core.MediaHandler
 import com.dot.gallery.feature_node.data.model.Media
 import com.dot.gallery.feature_node.data.model.Media.UriMedia
 import com.dot.gallery.feature_node.data.model.editor.SaveFormat
+import com.dot.gallery.feature_node.data.repository.EditedImageRepository
 import com.dot.gallery.feature_node.data.repository.MediaRepository
 import com.dot.gallery.feature_node.domain.model.editor.Adjustment
 import com.dot.gallery.feature_node.domain.model.editor.DrawMode
@@ -41,6 +40,7 @@ import com.dot.gallery.feature_node.presentation.util.printDebug
 import com.dot.gallery.feature_node.presentation.util.printError
 import com.dot.gallery.feature_node.presentation.util.toGlideModel
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.IOException
 import kotlin.math.abs
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -55,9 +55,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @HiltViewModel
-class EditViewModel @Inject constructor(
+internal class EditViewModel @Inject constructor(
     private val repository: MediaRepository,
-    private val mediaHandler: MediaHandler,
+    private val editedImageRepository: EditedImageRepository,
 ) : ViewModel() {
 
     private val _originalBitmap = MutableStateFlow<Bitmap?>(null)
@@ -91,7 +91,10 @@ class EditViewModel @Inject constructor(
     private val _loadFailed = MutableStateFlow(false)
     val loadFailed = _loadFailed.asStateFlow()
 
-    private val _isSaving = MutableStateFlow(true)
+    private val _isLoading = MutableStateFlow(true)
+    val isLoading = _isLoading.asStateFlow()
+
+    private val _isSaving = MutableStateFlow(false)
     val isSaving = _isSaving.asStateFlow()
 
     private val _isProcessing = MutableStateFlow(false)
@@ -352,7 +355,7 @@ class EditViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             _uri.value = uri
             _loadFailed.value = false
-            _isSaving.value = true
+            _isLoading.value = true
             val requestManager = Glide.with(context.applicationContext)
             var request: FutureTarget<Bitmap>? = null
             try {
@@ -378,7 +381,7 @@ class EditViewModel @Inject constructor(
                 _loadFailed.value = true
             } finally {
                 request?.let { target -> requestManager.clear(target) }
-                _isSaving.value = false
+                _isLoading.value = false
             }
         }
     }
@@ -713,36 +716,42 @@ class EditViewModel @Inject constructor(
         }
     }
 
+    /** Does nothing while another copy is being saved. */
     fun saveCopy(
         saveFormat: SaveFormat? = null,
         onSuccess: () -> Unit = {},
         onFail: () -> Unit = {}
     ) {
+        if (!_isSaving.compareAndSet(expect = false, update = true)) {
+            return
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
-            _isSaving.value = true
             val format = saveFormat ?: bestSaveFormat()
             // Flatten any pending matrix adjustments into the bitmap before saving
             flattenComposedMatrix()
-            val media = activeMedia.value!!
-            lastRealBitmap()?.let { bitmap ->
-                try {
-                    if (mediaHandler.saveImage(
-                            bitmap = bitmap,
-                            format = format.compressFormat,
-                            relativePath = Environment.DIRECTORY_PICTURES + "/Edited",
-                            displayName = media.label,
-                            mimeType = format.mimeType
-                        ) != null
-                    ) {
-                        onSuccess().also { _isSaving.value = false }
-                    } else {
-                        onFail().also { _isSaving.value = false }
-                    }
-                } catch (_: Exception) {
-                    _isSaving.value = false
-                    onFail().also { _isSaving.value = false }
-                }
-            } ?: onFail().also { _isSaving.value = false }
+            val media = activeMedia.value
+            val bitmap = lastRealBitmap()
+            val isSaved = when {
+                media == null || bitmap == null -> false
+                else -> trySaveCopy(bitmap = bitmap, source = media, format = format)
+            }
+            when {
+                isSaved -> onSuccess()
+                else -> onFail()
+            }
+            _isSaving.value = false
+        }
+    }
+
+    /** Returns whether the copy was saved. */
+    private suspend fun trySaveCopy(bitmap: Bitmap, source: UriMedia, format: SaveFormat): Boolean {
+        return try {
+            editedImageRepository.saveCopy(bitmap = bitmap, source = source, format = format)
+            true
+        } catch (exception: IOException) {
+            printError("Failed to save a copy: ${exception.message}")
+            false
         }
     }
 

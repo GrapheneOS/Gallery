@@ -1,6 +1,5 @@
 package com.dot.gallery.feature_node.presentation.util
 
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
@@ -13,6 +12,7 @@ import androidx.compose.ui.layout.ContentScale
 import com.dot.gallery.core.MediaDistributor
 import com.dot.gallery.core.MediaHandler
 import com.dot.gallery.core.MediaSelector
+import com.dot.gallery.core.metadata.MetadataRemovalMode
 import com.dot.gallery.core.presentation.components.MediaImageRenderer
 import com.dot.gallery.core.util.SetupMediaProviders
 import com.dot.gallery.feature_node.data.model.CollectionWithCount
@@ -114,26 +114,12 @@ class MockedMediaHandler: MediaHandler {
         newPath: String
     ): Boolean = false
 
-    override suspend fun <T : Media> deleteMediaMetadata(
-        media: T
-    ): Boolean = false
-
-    override suspend fun <T : Media> deleteMediaGPSMetadata(
-        media: T
-    ): Boolean = false
+    override suspend fun <T : Media> removeMetadata(media: T, mode: MetadataRemovalMode) {}
 
     override suspend fun <T : Media> updateMediaDescription(
         media: T,
         description: String
     ): Boolean = false
-
-    override suspend fun saveImage(
-        bitmap: Bitmap,
-        format: Bitmap.CompressFormat,
-        mimeType: String,
-        relativePath: String,
-        displayName: String
-    ): Uri? = null
 
     override suspend fun getCategoryForMediaId(mediaId: Long): String? = null
     override fun getClassifiedMediaCountAtCategory(category: String): Flow<Int> = emptyFlow()
