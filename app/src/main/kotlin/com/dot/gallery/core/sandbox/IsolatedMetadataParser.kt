@@ -125,7 +125,8 @@ class IsolatedMetadataParser(private val context: Context) {
      */
     suspend fun bindPerFile(mediaId: Long): PerFileConnection? {
         val instanceName = "metadata_$mediaId"
-        val intent = Intent(context, IsolatedMetadataService::class.java)
+        // With equal intents Android can connect the shared binding to this process.
+        val intent = Intent(context, IsolatedMetadataService::class.java).setIdentifier(instanceName)
         var perFileMessenger: Messenger? = null
 
         val perFileConnection = object : ServiceConnection {
