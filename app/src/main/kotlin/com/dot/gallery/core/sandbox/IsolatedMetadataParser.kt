@@ -43,11 +43,10 @@ import com.dot.gallery.feature_node.presentation.util.printWarning
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
-import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -436,44 +435,46 @@ class IsolatedMetadataParser(private val context: Context) {
         data: Bundle,
         timeout: Duration = serviceTimeout,
     ): Bundle? {
-        return withTimeoutOrNull(timeout) {
-            suspendCancellableCoroutine { cont ->
-                val replyHandler = Handler(Looper.getMainLooper()) { msg ->
-                    val result = msg.data
-                    if (result.getBoolean(KEY_ERROR, false)) {
-                        val errorMsg = result.getString(
-                            IsolatedMetadataService.Companion.KEY_ERROR_MESSAGE,
-                            "Unknown error"
-                        )
-                        printWarning("IsolatedMetadataParser: service error: $errorMsg")
-                        if (cont.isActive) cont.resume(null)
-                    } else {
-                        if (cont.isActive) cont.resume(result)
-                    }
-                    true
-                }
-
-                val msg = Message.obtain().apply {
-                    this.what = what
-                    this.data = data
-                    this.replyTo = Messenger(replyHandler)
-                }
-
-                try {
-                    messenger.send(msg)
-                } catch (exception: Exception) {
-                    printWarning("IsolatedMetadataParser: send failed: ${exception.message}")
-                    if (cont.isActive) {
-                        cont.resume(null)
-                    }
-                } finally {
-                    closeRequestFileDescriptor(data = data)
-                }
-
-                cont.invokeOnCancellation {
-                    // Nothing to clean up; the service will finish and the reply is ignored
-                }
+        val reply = CompletableDeferred<Bundle?>()
+        val replyHandler = Handler(Looper.getMainLooper()) { msg ->
+            val result = msg.data
+            if (result.getBoolean(KEY_ERROR, false)) {
+                val errorMsg = result.getString(
+                    IsolatedMetadataService.Companion.KEY_ERROR_MESSAGE,
+                    "Unknown error"
+                )
+                printWarning("IsolatedMetadataParser: service error: $errorMsg")
+                reply.complete(null)
+            } else {
+                reply.complete(result)
             }
+            true
+        }
+        // A damaged file can crash the service, which then never replies.
+        val deathRecipient = IBinder.DeathRecipient {
+            printWarning("IsolatedMetadataParser: service died")
+            reply.complete(null)
+        }
+        val msg = Message.obtain().apply {
+            this.what = what
+            this.data = data
+            this.replyTo = Messenger(replyHandler)
+        }
+
+        try {
+            messenger.binder.linkToDeath(deathRecipient, 0)
+            messenger.send(msg)
+        } catch (exception: Exception) {
+            printWarning("IsolatedMetadataParser: send failed: ${exception.message}")
+            return null
+        } finally {
+            closeRequestFileDescriptor(data = data)
+        }
+
+        try {
+            return withTimeoutOrNull(timeout) { reply.await() }
+        } finally {
+            messenger.binder.unlinkToDeath(deathRecipient, 0)
         }
     }
 
