@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import com.dot.gallery.feature_node.data.model.editor.crop.ExternalCropRequest
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -43,6 +44,26 @@ class ExternalCropIntentParserTest {
         )
 
         assertNull(request)
+    }
+
+    @Test
+    fun parse_contentSource_passesLaunchFlagsToPermissionChecker() {
+        val sourceUri = Uri.parse("content://source/image")
+        val uriPermissionChecker = uriPermissionChecker(readableContentUris = setOf(sourceUri))
+
+        parse(
+            intent = cropIntent(sourceUri = sourceUri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            uriPermissionChecker = uriPermissionChecker,
+        )
+
+        verify {
+            uriPermissionChecker.canReadContentUri(
+                uri = sourceUri,
+                launchFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                caller = any(),
+            )
+        }
     }
 
     @Test
@@ -270,7 +291,7 @@ class ExternalCropIntentParserTest {
         readableFileUris: Set<Uri> = emptySet(),
     ): ExternalCropUriPermissionChecker {
         return mockk<ExternalCropUriPermissionChecker>().apply {
-            every { canReadContentUri(uri = any(), caller = any()) } answers {
+            every { canReadContentUri(uri = any(), launchFlags = any(), caller = any()) } answers {
                 firstArg<Uri>() in readableContentUris
             }
             every { canWriteContentUri(uri = any(), caller = any()) } answers {
@@ -286,7 +307,7 @@ class ExternalCropIntentParserTest {
         throwable: RuntimeException,
     ): ExternalCropUriPermissionChecker {
         return mockk<ExternalCropUriPermissionChecker>().apply {
-            every { canReadContentUri(uri = any(), caller = any()) } throws throwable
+            every { canReadContentUri(uri = any(), launchFlags = any(), caller = any()) } throws throwable
         }
     }
 }

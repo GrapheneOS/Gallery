@@ -295,6 +295,62 @@ class ComponentCallerExternalCropUriPermissionCheckerTest {
         verify(exactly = 0) { fixture.contentResolver.openOutputStream(any()) }
     }
 
+    /** The platform denies every MediaStore uri here, even a photo that the caller owns. */
+    @Test
+    fun canReadContentUri_mediaStoreSourceWithReadGrant_returnsTrue() {
+        val fixture = permissionChecker(grantResult = PackageManager.PERMISSION_DENIED)
+
+        assertTrue(
+            fixture.checker.canReadContentUri(
+                uri = MEDIA_SOURCE_URI,
+                launchFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                caller = fixture.caller,
+            ),
+        )
+    }
+
+    @Test
+    fun canReadContentUri_mediaStoreSourceWithoutReadGrant_returnsFalse() {
+        val fixture = permissionChecker(callerUid = Process.INVALID_UID)
+
+        listOf(0, Intent.FLAG_GRANT_WRITE_URI_PERMISSION).forEach { launchFlags ->
+            assertFalse(
+                "$launchFlags",
+                fixture.checker.canReadContentUri(
+                    uri = MEDIA_SOURCE_URI,
+                    launchFlags = launchFlags,
+                    caller = fixture.caller,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun canReadContentUri_unreadableProviderSourceWithReadGrant_returnsFalse() {
+        val fixture = permissionChecker(grantResult = PackageManager.PERMISSION_DENIED)
+
+        assertFalse(
+            fixture.checker.canReadContentUri(
+                uri = PROVIDER_SOURCE_URI,
+                launchFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                caller = fixture.caller,
+            ),
+        )
+    }
+
+    @Test
+    fun canReadContentUri_readableProviderSource_returnsTrue() {
+        val fixture = permissionChecker(grantResult = PackageManager.PERMISSION_GRANTED)
+
+        assertTrue(
+            fixture.checker.canReadContentUri(
+                uri = PROVIDER_SOURCE_URI,
+                launchFlags = 0,
+                caller = fixture.caller,
+            ),
+        )
+    }
+
     @Test
     fun canReadFileUri_acceptsSharedImageDirectories() {
         val checker = ComponentCallerExternalCropUriPermissionChecker(
@@ -359,8 +415,8 @@ class ComponentCallerExternalCropUriPermissionCheckerTest {
         callerPackages: Array<String> = arrayOf(CALLER_PACKAGE),
         grantResult: Int = PackageManager.PERMISSION_DENIED,
         grantException: RuntimeException? = null,
+        callerUid: Int = Process.myUid() + 1,
     ): PermissionCheckerFixture {
-        val callerUid = Process.myUid() + 1
         val caller = mockk<ComponentCaller>()
         every { caller.uid } returns callerUid
         every { caller.getPackage() } returns callerPackages.firstOrNull()
@@ -423,6 +479,8 @@ class ComponentCallerExternalCropUriPermissionCheckerTest {
         val OUTPUT_URI: Uri = Uri.parse("content://media/external/images/media/42")
         val AVATAR_PICKER_OUTPUT_URI: Uri =
             Uri.parse("content://com.android.avatarpicker.tempprovider/output.png")
+        val MEDIA_SOURCE_URI: Uri = Uri.parse("content://media/external/images/media/1")
+        val PROVIDER_SOURCE_URI: Uri = Uri.parse("content://com.example.provider/image/1")
         val FOREIGN_OUTPUT_URI: Uri = Uri.parse("content://com.example.provider/output")
     }
 }

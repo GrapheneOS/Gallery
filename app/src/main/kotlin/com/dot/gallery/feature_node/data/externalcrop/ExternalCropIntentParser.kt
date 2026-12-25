@@ -57,6 +57,7 @@ internal class ExternalCropIntentParserImpl @Inject constructor(
             ?.takeIf { uri ->
                 isSupportedExternalCropSource(
                     uri = uri,
+                    launchFlags = intent.flags,
                     caller = caller,
                 )
             }
@@ -141,12 +142,14 @@ internal class ExternalCropIntentParserImpl @Inject constructor(
 
     private fun isSupportedExternalCropSource(
         uri: Uri,
+        launchFlags: Int,
         caller: ComponentCaller,
     ): Boolean {
         return when (uri.scheme) {
             ContentResolver.SCHEME_CONTENT -> {
                 uriPermissionChecker.canReadContentUri(
                     uri = uri,
+                    launchFlags = launchFlags,
                     caller = caller,
                 )
             }

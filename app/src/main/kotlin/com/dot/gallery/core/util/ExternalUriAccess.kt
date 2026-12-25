@@ -40,13 +40,39 @@ internal fun canUseCallerDataUri(
 
         caller.uid == Process.myUid() -> true
 
-        isOwnProviderUri(uri = uri) -> false
+        isMediaStoreUri(uri = uri) && !isMediaStoreItemUri(uri = uri) -> false
 
-        isMediaStoreUri(uri = uri) -> {
-            isMediaStoreItemUri(uri = uri) && canCallerReadMediaStoreUri(
+        else -> {
+            canCallerReadUri(
                 context = context,
                 uri = uri,
                 launchFlags = launchIntent.flags,
+                caller = caller,
+            )
+        }
+    }
+}
+
+/**
+ * [uri] must come from the data or the clip data of the launch. The platform doesn't check a uri in
+ * the extras, so for such a uri [launchFlags] would prove nothing.
+ */
+internal fun canCallerReadUri(
+    context: Context,
+    uri: Uri,
+    launchFlags: Int,
+    caller: ComponentCaller,
+): Boolean {
+    return when {
+        caller.uid == Process.myUid() -> true
+
+        isOwnProviderUri(uri = uri) -> false
+
+        isMediaStoreUri(uri = uri) -> {
+            canCallerReadMediaStoreUri(
+                context = context,
+                uri = uri,
+                launchFlags = launchFlags,
                 callerUid = caller.uid,
             )
         }
@@ -91,6 +117,9 @@ internal fun ComponentCaller.hasContentUriPermission(uri: Uri, modeFlags: Int): 
  * [ComponentCaller.checkContentUriPermission] always reports no access for MediaStore. A read grant
  * on the launch is proof instead: for MediaStore the platform fails the launch if the sender can't
  * read the uri. This is not true for other providers.
+ *
+ * `requireContentUriPermissionFromCaller` in the manifest can't replace this check: the platform
+ * ignores it when the activity is started with [Context.startActivities].
  */
 private fun canCallerReadMediaStoreUri(
     context: Context,

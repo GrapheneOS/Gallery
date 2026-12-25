@@ -3,11 +3,13 @@ package com.dot.gallery.feature_node.domain.securereview
 import android.app.ComponentCaller
 import android.content.ClipData
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
-import com.dot.gallery.core.util.hasContentUriPermission
+import com.dot.gallery.core.util.canCallerReadUri
 import com.dot.gallery.feature_node.data.model.securereview.AuthorizedSecureReviewRequest
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
 
@@ -22,8 +24,9 @@ internal fun interface AuthorizeSecureReviewRequest {
     }
 }
 
-internal class AuthorizeSecureReviewRequestImpl @Inject constructor() :
-    AuthorizeSecureReviewRequest {
+internal class AuthorizeSecureReviewRequestImpl @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+) : AuthorizeSecureReviewRequest {
 
     override fun invoke(
         intent: Intent,
@@ -38,7 +41,16 @@ internal class AuthorizeSecureReviewRequestImpl @Inject constructor() :
         return when {
             distinctUris == null -> null
             distinctUris.any { uri -> !isSupportedUri(uri = uri) } -> null
-            distinctUris.any { uri -> !canCallerReadUri(caller = caller, uri = uri) } -> null
+
+            distinctUris.any { uri ->
+                !canCallerReadUri(
+                    context = context,
+                    uri = uri,
+                    launchFlags = intent.flags,
+                    caller = caller,
+                )
+            } -> null
+
             else -> {
                 AuthorizedSecureReviewRequest(
                     uris = distinctUris
@@ -94,12 +106,5 @@ internal class AuthorizeSecureReviewRequestImpl @Inject constructor() :
                 !uri.isOpaque &&
                 !uri.authority.isNullOrBlank() &&
                 uri.fragment == null
-    }
-
-    private fun canCallerReadUri(caller: ComponentCaller, uri: Uri): Boolean {
-        return caller.hasContentUriPermission(
-            uri = uri,
-            modeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION,
-        )
     }
 }

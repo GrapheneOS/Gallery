@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Environment
 import android.os.Process
 import android.provider.MediaStore
+import com.dot.gallery.core.util.canCallerReadUri
 import com.dot.gallery.core.util.hasContentUriPermission
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -17,8 +18,10 @@ import javax.inject.Inject
 
 internal interface ExternalCropUriPermissionChecker {
 
+    /** [uri] must be the data of the launch, and [launchFlags] the flags of the same intent. */
     fun canReadContentUri(
         uri: Uri,
+        launchFlags: Int,
         caller: ComponentCaller,
     ): Boolean
 
@@ -37,12 +40,14 @@ internal class ComponentCallerExternalCropUriPermissionChecker @Inject construct
 
     override fun canReadContentUri(
         uri: Uri,
+        launchFlags: Int,
         caller: ComponentCaller,
     ): Boolean {
-        return hasContentUriPermission(
-            caller = caller,
+        return canCallerReadUri(
+            context = context,
             uri = uri,
-            modeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            launchFlags = launchFlags,
+            caller = caller,
         )
     }
 
@@ -83,8 +88,7 @@ internal class ComponentCallerExternalCropUriPermissionChecker @Inject construct
         return when {
             isMediaStoreUri(uri) -> isReachable(uri) && isOwnedByCallerOrUs(uri, caller)
 
-            else -> hasContentUriPermission(
-                caller = caller,
+            else -> caller.hasContentUriPermission(
                 uri = uri,
                 modeFlags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
@@ -146,18 +150,6 @@ internal class ComponentCallerExternalCropUriPermissionChecker @Inject construct
         caller: ComponentCaller,
     ): Boolean {
         return canReadExternalImages(caller) && isAllowedExternalCropFileSource(uri)
-    }
-
-    private fun hasContentUriPermission(
-        caller: ComponentCaller,
-        uri: Uri,
-        modeFlags: Int,
-    ): Boolean {
-        if (caller.uid == Process.myUid()) {
-            return true
-        }
-
-        return caller.hasContentUriPermission(uri = uri, modeFlags = modeFlags)
     }
 
     private fun canReadExternalImages(caller: ComponentCaller): Boolean {
