@@ -6,6 +6,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
@@ -13,7 +14,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dot.gallery.BuildConfig
+import com.dot.gallery.feature_node.data.externalcrop.ExternalCropIntentParser
 import com.dot.gallery.feature_node.presentation.edit.EditActivity
+import com.dot.gallery.feature_node.presentation.edit.crop.CropActivity
 import com.dot.gallery.feature_node.presentation.standalone.StandaloneActivity
 import com.dot.gallery.feature_node.presentation.wallpaper.SetWallpaperActivity
 import java.util.concurrent.CopyOnWriteArrayList
@@ -46,6 +49,10 @@ internal class ExportedEntryPointsDeviceTest {
                 },
             ),
         )
+        requireNotNull(context.contentResolver.openOutputStream(mediaUri)).use { output ->
+            Bitmap.createBitmap(IMAGE_SIZE, IMAGE_SIZE, Bitmap.Config.ARGB_8888)
+                .compress(Bitmap.CompressFormat.PNG, 100, output)
+        }
     }
 
     @After
@@ -77,6 +84,17 @@ internal class ExportedEntryPointsDeviceTest {
         getThumbnailUris().forEach { uri ->
             assertTrue("$uri", isRejected(activityClass = EditActivity::class.java, uri = uri))
         }
+    }
+
+    @Test
+    fun crop_readableMedia_opens() {
+        assertFalse(
+            isRejected(
+                activityClass = CropActivity::class.java,
+                uri = mediaUri,
+                action = ExternalCropIntentParser.ACTION_CROP,
+            ),
+        )
     }
 
     @Test
@@ -128,11 +146,15 @@ internal class ExportedEntryPointsDeviceTest {
         }
     }
 
-    private fun isRejected(activityClass: Class<out Activity>, uri: Uri?): Boolean {
+    private fun isRejected(
+        activityClass: Class<out Activity>,
+        uri: Uri?,
+        action: String = Intent.ACTION_VIEW,
+    ): Boolean {
         val monitor = instrumentation.addMonitor(activityClass.name, null, false)
 
         try {
-            startFromShell(activityClass = activityClass, uri = uri)
+            startFromShell(activityClass = activityClass, uri = uri, action = action)
             val activity = monitor.waitForActivityWithTimeout(TIMEOUT_MILLIS)
             assertNotNull("${activityClass.simpleName} did not start for $uri", activity)
             startedActivities.add(activity)
@@ -175,10 +197,14 @@ internal class ExportedEntryPointsDeviceTest {
         }
     }
 
-    private fun startFromShell(activityClass: Class<out Activity>, uri: Uri?) {
+    private fun startFromShell(
+        activityClass: Class<out Activity>,
+        uri: Uri?,
+        action: String = Intent.ACTION_VIEW,
+    ) {
         val dataArgument = uri?.let { "-d $uri" }.orEmpty()
         val command = "am start -W -n ${context.packageName}/${activityClass.name} " +
-                "-a android.intent.action.VIEW $dataArgument -t image/png --grant-read-uri-permission"
+                "-a $action $dataArgument -t image/png --grant-read-uri-permission"
         instrumentation.uiAutomation.executeShellCommand(command).use { output ->
             ParcelFileDescriptor.AutoCloseInputStream(output).readBytes()
         }
@@ -186,6 +212,7 @@ internal class ExportedEntryPointsDeviceTest {
 
     private companion object {
         const val TIMEOUT_MILLIS = 10_000L
+        const val IMAGE_SIZE = 64
         val OWN_PROVIDER_URIS = listOf(
             "content://${BuildConfig.CONTENT_AUTHORITY}/shared_files/image.png",
             "content://0@${BuildConfig.CONTENT_AUTHORITY}/shared_files/image.png",

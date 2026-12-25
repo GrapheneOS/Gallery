@@ -3,9 +3,11 @@ package com.dot.gallery.feature_node.domain.securereview
 import android.app.ComponentCaller
 import android.content.ClipData
 import android.content.ClipDescription
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Process
 import android.provider.MediaStore
 import io.mockk.every
 import io.mockk.mockk
@@ -19,11 +21,12 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 internal class AuthorizeSecureReviewRequestTest {
 
-    private val authorizeSecureReviewRequest = AuthorizeSecureReviewRequestImpl()
+    private val context = mockk<Context>()
+    private val authorizeSecureReviewRequest = AuthorizeSecureReviewRequestImpl(context = context)
 
     @Test
     fun invoke_acceptsAuthorizedPrimaryAndSecondaryUrisInOrder() {
-        val primaryUri = Uri.parse("content://media/external/images/media/1")
+        val primaryUri = Uri.parse("content://camera/review/1")
         val secondaryUri = Uri.parse("content://camera/review/2")
         val caller = permissionCaller(
             primaryUri to PackageManager.PERMISSION_GRANTED,
@@ -41,7 +44,7 @@ internal class AuthorizeSecureReviewRequestTest {
 
     @Test
     fun invoke_deduplicatesUrisWithoutChangingOrder() {
-        val primaryUri = Uri.parse("content://media/external/images/media/1")
+        val primaryUri = Uri.parse("content://camera/review/1")
         val secondaryUri = Uri.parse("content://camera/review/2")
         val caller = permissionCaller(
             primaryUri to PackageManager.PERMISSION_GRANTED,
@@ -189,6 +192,7 @@ internal class AuthorizeSecureReviewRequestTest {
 
         exceptions.forEach { exception ->
             val caller = mockk<ComponentCaller>()
+            every { caller.uid } returns Process.INVALID_UID
             every {
                 caller.checkContentUriPermission(
                     uri,
@@ -203,6 +207,49 @@ internal class AuthorizeSecureReviewRequestTest {
                 ),
             )
         }
+    }
+
+    /** The platform denies every MediaStore uri here, even a photo that the camera has just taken. */
+    @Test
+    fun invoke_mediaStoreUrisWithReadGrant_acceptsThem() {
+        val request = authorizeSecureReviewRequest(
+            intent = secureReviewIntent(
+                primaryUri = PHOTO_URI,
+                secondaryUris = listOf(VIDEO_URI),
+            ).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            caller = permissionCaller(
+                PHOTO_URI to PackageManager.PERMISSION_DENIED,
+                VIDEO_URI to PackageManager.PERMISSION_DENIED,
+            ),
+        )
+
+        assertEquals(listOf(PHOTO_URI, VIDEO_URI), request?.uris)
+    }
+
+    @Test
+    fun invoke_mediaStoreUriWithoutReadGrant_rejectsIt() {
+        val request = authorizeSecureReviewRequest(
+            intent = secureReviewIntent(primaryUri = PHOTO_URI),
+            caller = permissionCaller(PHOTO_URI to PackageManager.PERMISSION_DENIED),
+        )
+
+        assertNull(request)
+    }
+
+    /** The grant proves access only for MediaStore, so one uri of another provider is enough. */
+    @Test
+    fun invoke_readGrantWithUnreadableProviderUri_rejectsRequest() {
+        val providerUri = Uri.parse("content://camera/image/1")
+
+        val request = authorizeSecureReviewRequest(
+            intent = secureReviewIntent(
+                primaryUri = PHOTO_URI,
+                secondaryUris = listOf(providerUri),
+            ).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            caller = permissionCaller(providerUri to PackageManager.PERMISSION_DENIED),
+        )
+
+        assertNull(request)
     }
 
     @Test
@@ -241,6 +288,7 @@ internal class AuthorizeSecureReviewRequestTest {
         vararg permissions: Pair<Uri, Int>,
     ): ComponentCaller {
         val caller = mockk<ComponentCaller>()
+        every { caller.uid } returns Process.INVALID_UID
         permissions.forEach { (uri, permission) ->
             every {
                 caller.checkContentUriPermission(
@@ -250,5 +298,10 @@ internal class AuthorizeSecureReviewRequestTest {
             } returns permission
         }
         return caller
+    }
+
+    private companion object {
+        val PHOTO_URI: Uri = Uri.parse("content://media/external/images/media/1")
+        val VIDEO_URI: Uri = Uri.parse("content://media/external/video/media/2")
     }
 }
