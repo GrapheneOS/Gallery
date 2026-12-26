@@ -1,8 +1,6 @@
 package com.dot.gallery.feature_node.presentation.exif
 
 import android.media.MediaScannerConnection
-import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,7 +54,6 @@ import com.dot.gallery.core.presentation.components.DragHandle
 import com.dot.gallery.core.presentation.components.SecurityInfoSheet
 import com.dot.gallery.feature_node.data.model.Album
 import com.dot.gallery.feature_node.data.model.Media
-import com.dot.gallery.feature_node.data.util.volume
 import com.dot.gallery.feature_node.domain.model.AlbumGroupWithAlbums
 import com.dot.gallery.feature_node.domain.model.AlbumState
 import com.dot.gallery.feature_node.presentation.albums.components.AlbumComponent
@@ -65,6 +61,7 @@ import com.dot.gallery.feature_node.presentation.albums.components.AlbumGroupCom
 import com.dot.gallery.feature_node.presentation.security.rememberBiometricState
 import com.dot.gallery.feature_node.presentation.util.AppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.launchWriteRequest
+import com.dot.gallery.feature_node.presentation.util.printWarning
 import com.dot.gallery.feature_node.presentation.util.rememberActivityResult
 import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.toastError
@@ -73,6 +70,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+// The media library can change while the write request or the move is in progress.
+private data class PendingMove<T : Media>(
+    val mediaList: List<T>,
+    val destinationPath: String,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,16 +87,21 @@ fun <T: Media> MoveMediaSheet(
 ) {
     val handler = LocalMediaHandler.current
     val context = LocalContext.current
-    val hasFullMediaAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Environment.isExternalStorageManager() || MediaStore.canManageMedia(context)
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else true
     val toastError = toastError()
 
     val scope = rememberCoroutineScope()
-    var progress by remember(mediaList) { mutableFloatStateOf(0f) }
-    var newPath by remember(mediaList) { mutableStateOf("") }
+    // When a photo disappears, the viewer passes the next one instead. It must not be moved.
+    val initialMediaIds = remember(sheetState.isVisible) {
+        mediaList.map { media -> media.id }.toSet()
+    }
+    val selectedMedia = remember(mediaList, initialMediaIds) {
+        mediaList.filter { media -> media.id in initialMediaIds }
+    }
+    val destinationPolicy = remember(selectedMedia) {
+        AlbumDestinationPolicy(mediaList = selectedMedia)
+    }
+    var progress by remember(sheetState.isVisible) { mutableStateOf<Float?>(null) }
+    var pendingMove by remember(sheetState.isVisible) { mutableStateOf<PendingMove<T>?>(null) }
 
     val newAlbumSheetState = rememberAppBottomSheetState()
     val securitySheetState = rememberAppBottomSheetState()
@@ -102,17 +110,19 @@ fun <T: Media> MoveMediaSheet(
 
     val doMove: () -> Unit = {
         scope.launch {
+            val (movedMedia, destinationPath) = pendingMove ?: return@launch
+            progress = 0f
             val done = async {
-                mediaList.forEachIndexed { index, it ->
-                    if (handler.moveMedia(media = it, newPath = newPath)) {
-                        val movedFilePath = newPath.trimEnd('/') + "/" + it.label
+                movedMedia.forEachIndexed { index, it ->
+                    if (handler.moveMedia(media = it, newPath = destinationPath)) {
+                        val movedFilePath = destinationPath.trimEnd('/') + "/" + it.label
                         MediaScannerConnection.scanFile(
                             context,
                             arrayOf(movedFilePath),
                             arrayOf(it.mimeType),
                             null
                         )
-                        progress = index.toFloat() / mediaList.size
+                        progress = (index + 1).toFloat() / movedMedia.size
                     } else {
                         return@async false
                     }
@@ -137,11 +147,21 @@ fun <T: Media> MoveMediaSheet(
 
     fun startMove(albumPath: String) {
         scope.launch(Dispatchers.Main) {
-            newPath = albumPath
-            request.launchWriteRequest(
-                mediaList.writeRequest(context.contentResolver),
-                doMove
-            )
+            if (selectedMedia.isEmpty()) {
+                toastError.show()
+                return@launch
+            }
+
+            val writeRequest = try {
+                selectedMedia.writeRequest(contentResolver = context.contentResolver)
+            } catch (exception: IllegalArgumentException) {
+                printWarning("Unable to request write access: ${exception.message}")
+                toastError.show()
+                return@launch
+            }
+
+            pendingMove = PendingMove(mediaList = selectedMedia, destinationPath = albumPath)
+            request.launchWriteRequest(request = writeRequest, onGranted = doMove)
         }
     }
 
@@ -188,7 +208,7 @@ fun <T: Media> MoveMediaSheet(
                 )
 
                 AnimatedVisibility(
-                    visible = progress == 0f,
+                    visible = progress == null,
                     enter = Constants.Animation.enterAnimation,
                     exit = Constants.Animation.exitAnimation
                 ) {
@@ -221,7 +241,7 @@ fun <T: Media> MoveMediaSheet(
                 }
 
                 AnimatedVisibility(
-                    visible = progress > 0f,
+                    visible = progress != null,
                     modifier = Modifier
                         .padding(32.dp)
                         .padding(bottom = 64.dp)
@@ -233,7 +253,7 @@ fun <T: Media> MoveMediaSheet(
                 ) {
                     CircularProgressIndicator(
                         progress = {
-                            progress
+                            progress ?: 0f
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -241,7 +261,7 @@ fun <T: Media> MoveMediaSheet(
 
                 val albumSize by rememberAlbumGridSize()
                 AnimatedVisibility(
-                    visible = progress == 0f,
+                    visible = progress == null,
                     enter = Constants.Animation.enterAnimation,
                     exit = Constants.Animation.exitAnimation
                 ) {
@@ -312,22 +332,10 @@ fun <T: Media> MoveMediaSheet(
                                 items = filteredGroupAlbums,
                                 key = { item -> "group_album_${item.id}" }
                             ) { item ->
-                                val mediaVolume = (mediaList.firstOrNull()?.volume ?: item.volume)
-                                val albumOwnership =
-                                    item.relativePath.substringBeforeLast("Android/media/", "allow")
-                                val mediaOwnership =
-                                    mediaList.firstOrNull()?.relativePath?.substringBeforeLast(
-                                        "Android/media/",
-                                        "allow"
-                                    ) ?: albumOwnership
-                                val mediaAlbum = mediaList.firstOrNull()?.albumLabel ?: item.label
                                 AlbumComponent(
                                     modifier = Modifier.animateItem(),
                                     album = item,
-                                    isEnabled = hasFullMediaAccess || (item.volume == mediaVolume
-                                            && albumOwnership == "allow"
-                                            && mediaOwnership == "allow"
-                                            && item.label != mediaAlbum),
+                                    isEnabled = destinationPolicy.canMoveTo(album = item),
                                     onItemClick = { album ->
                                         if (album.isLocked) {
                                             if (!biometricState.isSupported) {
@@ -348,7 +356,7 @@ fun <T: Media> MoveMediaSheet(
                                 item {
                                     AlbumComponent(
                                         album = Album.NewAlbum,
-                                        isEnabled = true,
+                                        isEnabled = destinationPolicy.canMoveToNewAlbum,
                                         onItemClick = {
                                             scope.launch(Dispatchers.Main) {
                                                 newAlbumSheetState.show()
@@ -373,21 +381,9 @@ fun <T: Media> MoveMediaSheet(
                                 items = filteredUngroupedAlbums,
                                 key = { item -> item.toString() }
                             ) { item ->
-                                val mediaVolume = (mediaList.firstOrNull()?.volume ?: item.volume)
-                                val albumOwnership =
-                                    item.relativePath.substringBeforeLast("Android/media/", "allow")
-                                val mediaOwnership =
-                                    mediaList.firstOrNull()?.relativePath?.substringBeforeLast(
-                                        "Android/media/",
-                                        "allow"
-                                    ) ?: albumOwnership
-                                val mediaAlbum = mediaList.firstOrNull()?.albumLabel ?: item.label
                                 AlbumComponent(
                                     album = item,
-                                    isEnabled = hasFullMediaAccess || (item.volume == mediaVolume
-                                            && albumOwnership == "allow"
-                                            && mediaOwnership == "allow"
-                                            && item.label != mediaAlbum),
+                                    isEnabled = destinationPolicy.canMoveTo(album = item),
                                     onItemClick = { album ->
                                         if (album.isLocked) {
                                             if (!biometricState.isSupported) {
@@ -413,15 +409,7 @@ fun <T: Media> MoveMediaSheet(
 
     AddAlbumSheet(
         sheetState = newAlbumSheetState,
-        onFinish = { newAlbum ->
-            scope.launch(Dispatchers.Main) {
-                newPath = if (hasFullMediaAccess) newAlbum else "Pictures/$newAlbum"
-                request.launchWriteRequest(
-                    mediaList.writeRequest(context.contentResolver),
-                    doMove
-                )
-            }
-        },
+        onFinish = { newAlbum -> startMove(albumPath = "Pictures/$newAlbum") },
         onCancel = {
             if (newAlbumSheetState.isVisible) {
                 scope.launch(Dispatchers.Main) {
