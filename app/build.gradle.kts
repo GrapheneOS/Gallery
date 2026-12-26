@@ -264,6 +264,7 @@ dependencies {
     // Exif Interface
     implementation(libs.androidx.exifinterface)
     implementation(libs.metadata.extractor)
+    implementation(libs.xmp.core)
 
     // Datastore Preferences
     implementation(libs.datastore.prefs)
