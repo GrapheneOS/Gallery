@@ -36,6 +36,8 @@ import com.dot.gallery.feature_node.domain.model.AlbumState
 import com.dot.gallery.feature_node.domain.model.MediaMetadataState
 import com.dot.gallery.feature_node.domain.model.MediaState
 import com.dot.gallery.feature_node.domain.model.UIEvent
+import com.dot.gallery.feature_node.domain.model.foldersOfAlbum
+import com.dot.gallery.feature_node.domain.model.stateOfAlbum
 import com.dot.gallery.feature_node.domain.util.EventHandler
 import com.dot.gallery.feature_node.presentation.util.mapMediaToItem
 import com.dot.gallery.feature_node.presentation.util.mediaFlow
@@ -468,8 +470,12 @@ class MediaDistributorImpl @Inject constructor(
         }.stateIn(appScope, sharingMethod, emptyMap())
 
     override fun albumTimelineMediaFlow(albumId: Long): StateFlow<MediaState<Media.UriMedia>> =
-        albumsTimelinesMediaFlow.map { it[albumId] ?: MediaState() }
-            .stateIn(appScope, sharingMethod, MediaState())
+        combine(albumsTimelinesMediaFlow, albumsFlow) { albumsMedia, albumState ->
+            albumsMedia.stateOfAlbum(
+                folderIds = albumState.foldersOfAlbum(knownFolderIds = listOf(albumId)),
+                albumState = albumState,
+            )
+        }.stateIn(appScope, sharingMethod, MediaState())
 
 
     override val favoritesMediaFlow: SharedFlow<MediaState<Media.UriMedia>> =

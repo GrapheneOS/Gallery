@@ -8,8 +8,14 @@ package com.dot.gallery.feature_node.presentation.util
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.util.fastFilter
@@ -29,7 +35,9 @@ import com.dot.gallery.feature_node.data.util.MediaOrder
 import com.dot.gallery.feature_node.data.util.classifyGroupType
 import com.dot.gallery.feature_node.data.util.groupKey
 import com.dot.gallery.feature_node.data.util.selectRepresentative
+import com.dot.gallery.feature_node.domain.model.AlbumState
 import com.dot.gallery.feature_node.domain.model.MediaState
+import com.dot.gallery.feature_node.domain.model.foldersOfAlbum
 import com.dot.gallery.feature_node.presentation.mediaview.rememberedDerivedState
 import com.dot.gallery.feature_node.presentation.picker.AllowedMedia
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +48,19 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Folders the open album has consisted of. They find it even when the folder it was opened by is gone. */
+@Composable
+fun rememberAlbumFolderIds(albumId: Long, albumState: AlbumState): State<List<Long>> {
+    var knownFolderIds by rememberSaveable(albumId) { mutableStateOf(listOf(albumId)) }
+    val folderIds = remember(knownFolderIds, albumState) {
+        albumState.foldersOfAlbum(knownFolderIds = knownFolderIds)
+    }
+    SideEffect {
+        knownFolderIds = folderIds
+    }
+    return rememberUpdatedState(folderIds)
+}
 
 @Composable
 fun <T: Media> selectedMedia(

@@ -16,3 +16,13 @@ data class MediaState<Type: Media>(
     val error: String = "",
     val isLoading: Boolean = true
 )
+
+/** An album that no longer exists has nothing to load, while media of a listed one may still arrive. */
+fun Map<Long, MediaState<Media.UriMedia>>.stateOfAlbum(
+    folderIds: List<Long>,
+    albumState: AlbumState,
+): MediaState<Media.UriMedia> {
+    return folderIds.firstNotNullOfOrNull { folderId -> this[folderId] } ?: MediaState(
+        isLoading = albumState.isLoading || albumState.albums.any { album -> album.id in folderIds },
+    )
+}

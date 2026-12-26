@@ -15,3 +15,14 @@ data class AlbumState(
     val error: String = "",
     val isLoading: Boolean = true
 )
+
+/**
+ * Extends [knownFolderIds] of an open album with the folders merged into it now. A merged album has
+ * the ID of its newest folder, so its ID changes when another folder becomes the newest.
+ */
+fun AlbumState.foldersOfAlbum(knownFolderIds: List<Long>): List<Long> {
+    val album = albums.find { album ->
+        album.id in knownFolderIds || album.mergedAlbumIds.any { folderId -> folderId in knownFolderIds }
+    }
+    return (knownFolderIds + listOfNotNull(album?.id) + album?.mergedAlbumIds.orEmpty()).distinct()
+}

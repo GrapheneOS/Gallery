@@ -67,6 +67,7 @@ import com.dot.gallery.core.presentation.vm.NavigationViewModel
 import com.dot.gallery.core.toggleNavigationBar
 import com.dot.gallery.core.util.hasMediaAccess
 import com.dot.gallery.feature_node.domain.model.MediaState
+import com.dot.gallery.feature_node.domain.model.stateOfAlbum
 import com.dot.gallery.feature_node.presentation.albums.AlbumGroupViewScreen
 import com.dot.gallery.feature_node.presentation.albums.AlbumsScreen
 import com.dot.gallery.feature_node.presentation.albums.AlbumsViewModel
@@ -110,6 +111,7 @@ import com.dot.gallery.feature_node.presentation.timeline.TimelineScreen
 import com.dot.gallery.feature_node.presentation.trashed.TrashedGridScreen
 import com.dot.gallery.feature_node.presentation.util.AppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.Screen
+import com.dot.gallery.feature_node.presentation.util.rememberAlbumFolderIds
 import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
 import kotlinx.coroutines.launch
 
@@ -640,8 +642,9 @@ fun NavigationComp(
                 val albumId: Long = remember(backStackEntry) {
                     backStackEntry.arguments?.getLong("albumId") ?: -1L
                 }
+                val folderIds by rememberAlbumFolderIds(albumId = albumId, albumState = albumsState.value)
                 val albumMediaState = rememberedDerivedState(allAlbumsMediaState.value) {
-                    allAlbumsMediaState.value[albumId] ?: MediaState()
+                    allAlbumsMediaState.value.stateOfAlbum(folderIds = folderIds, albumState = albumsState.value)
                 }
                 val mediaState by rememberedDerivedState(albumId) {
                     if (albumId != -1L) {

@@ -3,6 +3,7 @@ package com.dot.gallery.feature_node.presentation.mediaview.components.video
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -10,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -58,6 +60,7 @@ class VideoPlayerViewModel @AssistedInject constructor(
 
     data class PlaybackState(
         val ready: Boolean = false,
+        val failed: Boolean = false,
         val durationMs: Long = 0L,
         val positionMs: Long = 0L,
         val bufferedPercent: Int = 0,
@@ -101,6 +104,11 @@ class VideoPlayerViewModel @AssistedInject constructor(
                 override fun onEvents(player: Player, events: Player.Events) {
                     // Duration might update after dynamic metadata
                     updateDuration(player.duration)
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    Log.w(TAG, "Failed to play ${media.getUri()}", error)
+                    _state.update { it.copy(failed = true, isPlaying = false) }
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -203,6 +211,11 @@ class VideoPlayerViewModel @AssistedInject constructor(
         }
     }
 
+    fun retry() {
+        _state.update { it.copy(failed = false) }
+        player.prepare()
+    }
+
     fun togglePlay() {
         if (player.isPlaying) player.pause() else player.play()
     }
@@ -244,7 +257,7 @@ class VideoPlayerViewModel @AssistedInject constructor(
         if (player.isReleased) {
             printDebug("Reattached to composition ${media.id}'s video")
             runCatching {
-                _state.update { it.copy(ready = false) }
+                _state.update { it.copy(ready = false, failed = false) }
                 initialSeekApplied = false
                 player = createExoPlayer()
                 restoreFromSavedState()
@@ -291,6 +304,7 @@ class VideoPlayerViewModel @AssistedInject constructor(
     }
 
     companion object {
+        private const val TAG = "VideoPlayerViewModel"
         private const val KEY_POSITION = "positionMs"
         private const val KEY_PLAYING = "wasPlaying"
     }

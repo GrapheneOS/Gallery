@@ -33,12 +33,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
@@ -59,6 +61,7 @@ import com.dot.gallery.core.Settings.Misc.rememberAudioFocus
 import com.dot.gallery.core.Settings.Misc.rememberVideoAutoplay
 import com.dot.gallery.core.presentation.components.util.swipe
 import com.dot.gallery.feature_node.data.model.Media
+import com.dot.gallery.feature_node.presentation.mediaview.components.media.ImageLoadFailure
 import com.dot.gallery.feature_node.presentation.util.LocalHazeState
 import com.dot.gallery.feature_node.presentation.util.rememberSurfaceCapture
 import dev.chrisbanes.haze.hazeSource
@@ -236,7 +239,7 @@ fun <T : Media> VideoPlayer(
                 }
         )
 
-        if (presentationState.coverSurface) {
+        if (presentationState.coverSurface || playback.failed) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -247,7 +250,7 @@ fun <T : Media> VideoPlayer(
 
     AnimatedVisibility(
         modifier = Modifier.zIndex(10f),
-        visible = playback.ready,
+        visible = playback.ready && !playback.failed,
         enter = enterAnimation,
         exit = exitAnimation
     ) {
@@ -261,10 +264,16 @@ fun <T : Media> VideoPlayer(
         )
     }
 
-    // Loading state
-    if (!playback.ready) {
+    if (playback.failed || !playback.ready) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            when {
+                playback.failed -> ImageLoadFailure(
+                    message = stringResource(R.string.video_load_failed),
+                    messageColor = if (backgroundColor.luminance() > 0.5f) Color.Black else Color.White,
+                    onRetry = vm::retry,
+                )
+                else -> CircularProgressIndicator()
+            }
         }
     }
 }

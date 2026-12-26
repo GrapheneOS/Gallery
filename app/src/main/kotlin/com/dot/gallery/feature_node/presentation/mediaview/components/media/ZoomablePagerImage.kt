@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -212,16 +213,21 @@ fun <T: Media> ZoomablePagerImage(
 }
 
 @Composable
-internal fun ImageLoadFailure(modifier: Modifier = Modifier, onRetry: () -> Unit) {
+internal fun ImageLoadFailure(
+    modifier: Modifier = Modifier,
+    message: String = stringResource(R.string.image_load_failed),
+    messageColor: Color = MaterialTheme.colorScheme.onSurface,
+    onRetry: () -> Unit,
+) {
     Column(
         modifier = modifier.padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = stringResource(R.string.image_load_failed),
+            text = message,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = messageColor,
         )
         Button(onClick = onRetry) {
             Text(text = stringResource(R.string.retry))

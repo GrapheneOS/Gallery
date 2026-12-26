@@ -85,6 +85,7 @@ import com.dot.gallery.feature_node.data.model.Album
 import com.dot.gallery.feature_node.data.model.Media
 import com.dot.gallery.feature_node.domain.model.MediaMetadataState
 import com.dot.gallery.feature_node.domain.model.MediaState
+import com.dot.gallery.feature_node.domain.model.stateOfAlbum
 import com.dot.gallery.feature_node.presentation.albumtimeline.components.AlbumSortDropdown
 import com.dot.gallery.feature_node.presentation.common.components.GridPinchZoomLayout
 import com.dot.gallery.feature_node.presentation.common.components.MediaGridView
@@ -97,6 +98,7 @@ import com.dot.gallery.feature_node.presentation.common.components.rememberMosai
 import com.dot.gallery.feature_node.presentation.mediaview.rememberedDerivedState
 import com.dot.gallery.feature_node.presentation.util.LocalHazeState
 import com.dot.gallery.feature_node.presentation.util.Screen
+import com.dot.gallery.feature_node.presentation.util.rememberAlbumFolderIds
 import com.dot.gallery.feature_node.presentation.util.selectedMedia
 import com.dot.gallery.feature_node.presentation.util.toGlideModel
 import dev.chrisbanes.haze.LocalHazeStyle
@@ -127,9 +129,11 @@ fun AlbumTimelineScreen(
     val isRefreshing by distributor.isRefreshing.collectAsStateWithLifecycle()
     val refreshScope = rememberCoroutineScope()
     val albumsState by distributor.albumsFlow.collectAsStateWithLifecycle()
-    val currentAlbum = remember(albumsState, albumId) {
-        albumsState.albums.find { it.id == albumId }
+    val folderIds by rememberAlbumFolderIds(albumId = albumId, albumState = albumsState)
+    val currentAlbum = remember(albumsState, folderIds) {
+        folderIds.firstNotNullOfOrNull { folderId -> albumsState.albums.find { it.id == folderId } }
     }
+    val currentAlbumId = currentAlbum?.id ?: albumId
     val mergedAlbumIds = currentAlbum?.mergedAlbumIds ?: emptyList()
     val constituentAlbums = remember(albumsState, mergedAlbumIds) {
         if (mergedAlbumIds.size > 1) {
@@ -138,7 +142,9 @@ fun AlbumTimelineScreen(
         } else emptyList()
     }
     var showMergedBanner by rememberSaveable { mutableStateOf(true) }
-    val baseMediaState = rememberedDerivedState(allAlbumsMediaState.value) { allAlbumsMediaState.value[albumId] ?: MediaState() }
+    val baseMediaState = rememberedDerivedState(allAlbumsMediaState.value, albumsState) {
+        allAlbumsMediaState.value.stateOfAlbum(folderIds = folderIds, albumState = albumsState)
+    }
     val selector = LocalMediaSelector.current
     val selectedMedia = selector.selectedMedia.collectAsStateWithLifecycle()
 
@@ -284,7 +290,7 @@ fun AlbumTimelineScreen(
                         sharedTransitionScope = sharedTransitionScope,
                         animatedContentScope = animatedContentScope,
                         onMediaClick = {
-                            eventHandler.navigate(Screen.MediaViewScreen.idAndAlbum(it.id, albumId))
+                            eventHandler.navigate(Screen.MediaViewScreen.idAndAlbum(it.id, currentAlbumId))
                         },
                     )
                 }
@@ -321,7 +327,7 @@ fun AlbumTimelineScreen(
                         sharedTransitionScope = sharedTransitionScope,
                         animatedContentScope = animatedContentScope
                     ) {
-                        eventHandler.navigate(Screen.MediaViewScreen.idAndAlbum(it.id, albumId))
+                        eventHandler.navigate(Screen.MediaViewScreen.idAndAlbum(it.id, currentAlbumId))
                     }
                 }
             }
