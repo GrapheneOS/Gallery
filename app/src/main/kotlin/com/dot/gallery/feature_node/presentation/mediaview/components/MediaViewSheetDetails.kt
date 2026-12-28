@@ -74,7 +74,9 @@ import com.dot.gallery.feature_node.domain.model.AlbumState
 import com.dot.gallery.feature_node.domain.model.MediaMetadataState
 import com.dot.gallery.feature_node.domain.model.rememberLocationData
 import com.dot.gallery.feature_node.domain.model.rememberMediaDateCaption
+import com.dot.gallery.feature_node.presentation.exif.CopyMediaSheet
 import com.dot.gallery.feature_node.presentation.exif.MetadataEditSheet
+import com.dot.gallery.feature_node.presentation.exif.MoveMediaSheet
 import com.dot.gallery.feature_node.presentation.mediaview.components.media.MotionPhotoShotsSection
 import com.dot.gallery.feature_node.presentation.mediaview.components.media.MotionPhotoState
 import com.dot.gallery.feature_node.presentation.mediaview.rememberedDerivedState
@@ -250,6 +252,8 @@ fun <T : Media> MediaViewSheetDetails(
 
                 val dateCaption = rememberMediaDateCaption(metadata, currentMedia)
                 val metadataSheetState = rememberAppBottomSheetState()
+                val copySheetState = rememberAppBottomSheetState()
+                val moveSheetState = rememberAppBottomSheetState()
                 val allMetadataEventHandler = LocalEventHandler.current
                 val mediaInfoList = rememberMediaInfo(
                     media = currentMedia,
@@ -584,12 +588,32 @@ fun <T : Media> MediaViewSheetDetails(
                             MediaViewSheetActions(
                                 media = currentMedia,
                                 albumsState = albumsState,
+                                onCopyClick = { scope.launch { copySheetState.show() } },
+                                onMoveClick = { scope.launch { moveSheetState.show() } },
                             )
                         }
                     }
                     item {
                         NavigationBarSpacer()
                     }
+                }
+
+                val canCopyOrMove = !isSecureReview && currentMedia.canMakeActions
+                // Not inside the LazyColumn: it drops the items that a rotation moves off the
+                // screen, and an open sheet with them.
+                if (canCopyOrMove && albumsState.value.albums.isNotEmpty()) {
+                    CopyMediaSheet(
+                        sheetState = copySheetState,
+                        mediaList = listOf(currentMedia),
+                        albumsState = albumsState,
+                        onFinish = {},
+                    )
+                    MoveMediaSheet(
+                        sheetState = moveSheetState,
+                        mediaList = listOf(currentMedia),
+                        albumState = albumsState,
+                        onFinish = {},
+                    )
                 }
 
                 if (!isSecureReview && metadataSheetState.isVisible) {

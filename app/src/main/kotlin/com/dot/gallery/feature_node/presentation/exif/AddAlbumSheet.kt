@@ -1,8 +1,6 @@
 package com.dot.gallery.feature_node.presentation.exif
 
-import android.os.Build
 import android.os.Environment
-import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -43,16 +40,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun AddAlbumSheet(
     sheetState: AppBottomSheetState,
-    onFinish: (albumName: String) -> Unit,
+    onFinish: (albumPath: String) -> Unit,
     onCancel: () -> Unit,
 ) {
     var newAlbum: String by remember { mutableStateOf("") }
-    val context = LocalContext.current
-    val hasFullMediaAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Environment.isExternalStorageManager() || MediaStore.canManageMedia(context)
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else true
+    val albumPath = "${Environment.DIRECTORY_PICTURES}/$newAlbum"
     val scope = rememberCoroutineScope { Dispatchers.Main }
 
     if (sheetState.isVisible) {
@@ -89,16 +81,8 @@ fun AddAlbumSheet(
                         .fillMaxWidth()
                 )
 
-                val location = remember(hasFullMediaAccess, newAlbum) {
-                    if (!hasFullMediaAccess) {
-                        "Pictures/$newAlbum"
-                    } else {
-                        newAlbum
-                    }
-                }
-
                 Text(
-                    text = stringResource(R.string.location_new_album, location),
+                    text = stringResource(R.string.location_new_album, albumPath),
                     textAlign = TextAlign.Start,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -137,12 +121,13 @@ fun AddAlbumSheet(
                     onClick = {
                         scope.launch {
                             sheetState.hide()
-                            onFinish(newAlbum)
+                            onFinish(albumPath)
                         }
                     },
                     textContainer = {
                         Text(text = stringResource(id = R.string.action_confirm))
                     },
+                    enabled = newAlbum.isNotBlank(),
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 )

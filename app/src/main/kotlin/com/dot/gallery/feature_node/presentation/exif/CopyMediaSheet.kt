@@ -1,8 +1,5 @@
 package com.dot.gallery.feature_node.presentation.exif
 
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -64,7 +60,7 @@ import com.dot.gallery.core.presentation.components.DragHandle
 import com.dot.gallery.core.presentation.components.SecurityInfoSheet
 import com.dot.gallery.feature_node.data.model.Album
 import com.dot.gallery.feature_node.data.model.Media
-import com.dot.gallery.feature_node.data.util.volume
+import com.dot.gallery.feature_node.data.util.AlbumDestinationPolicy
 import com.dot.gallery.feature_node.domain.model.AlbumGroupWithAlbums
 import com.dot.gallery.feature_node.domain.model.AlbumState
 import com.dot.gallery.feature_node.presentation.albums.components.AlbumComponent
@@ -73,6 +69,8 @@ import com.dot.gallery.feature_node.presentation.mediaview.rememberedDerivedStat
 import com.dot.gallery.feature_node.presentation.security.rememberBiometricState
 import com.dot.gallery.feature_node.presentation.util.AppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
+import com.dot.gallery.feature_node.presentation.util.rememberInitialSelection
+import com.dot.gallery.feature_node.presentation.util.toastError
 import com.dot.gallery.ui.theme.GalleryTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -86,13 +84,8 @@ fun <T : Media> CopyMediaSheet(
     mediaList: List<T>,
     onFinish: () -> Unit,
 ) {
+    val toastError = toastError()
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val hasFullMediaAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Environment.isExternalStorageManager() || MediaStore.canManageMedia(context)
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else true
     val viewModel: CopyMediaViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val progress = (uiState as? CopyMediaUiState.Copying)?.progress ?: 0f
@@ -102,9 +95,18 @@ fun <T : Media> CopyMediaSheet(
     val securitySheetState = rememberAppBottomSheetState()
     var pendingLockedAlbumPath by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    val selectedMedia = mediaList.rememberInitialSelection(isSheetVisible = sheetState.isVisible)
+    val destinationPolicy = remember(selectedMedia) {
+        AlbumDestinationPolicy(mediaList = selectedMedia)
+    }
 
     fun copyMedia(path: String) {
-        viewModel.enqueueCopy(*mediaList.map { media -> media to path }.toTypedArray())
+        if (selectedMedia.isEmpty()) {
+            toastError.show()
+            return
+        }
+
+        viewModel.enqueueCopy(*selectedMedia.map { media -> media to path }.toTypedArray())
     }
 
     val biometricState = rememberBiometricState(
@@ -131,7 +133,7 @@ fun <T : Media> CopyMediaSheet(
             }
 
             CopyMediaUiState.Succeeded -> {
-                sheetState.hide()
+                sheetState.dismiss()
                 viewModel.onResultHandled()
                 onFinish()
             }
@@ -150,7 +152,8 @@ fun <T : Media> CopyMediaSheet(
         }
         val prop = ModalBottomSheetProperties(
             securePolicy = SecureFlagPolicy.Inherit,
-            shouldDismissOnBackPress = shouldDismiss
+            shouldDismissOnBackPress = shouldDismiss,
+            shouldDismissOnClickOutside = shouldDismiss,
         )
         ModalBottomSheet(
             sheetState = sheetState.sheetState,
@@ -163,8 +166,16 @@ fun <T : Media> CopyMediaSheet(
                     )
                 }
             },
+            sheetGesturesEnabled = shouldDismiss,
             properties = prop,
-            dragHandle = { DragHandle() },
+            // A tap on the handle closes the sheet even when its gestures are disabled.
+            dragHandle = when {
+                shouldDismiss -> {
+                    { DragHandle() }
+                }
+
+                else -> null
+            },
             contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
         ) {
 
@@ -318,20 +329,10 @@ fun <T : Media> CopyMediaSheet(
                                 items = filteredGroupAlbums,
                                 key = { item -> "group_album_${item.id}" }
                             ) { item ->
-                                val mediaVolume = (mediaList.firstOrNull()?.volume ?: item.volume)
-                                val albumOwnership =
-                                    item.relativePath.substringBeforeLast("Android/media/", "allow")
-                                val mediaOwnership =
-                                    mediaList.firstOrNull()?.relativePath?.substringBeforeLast(
-                                        "Android/media/",
-                                        "allow"
-                                    ) ?: albumOwnership
                                 AlbumComponent(
                                     modifier = Modifier.animateItem(),
                                     album = item,
-                                    isEnabled = hasFullMediaAccess || (item.volume == mediaVolume
-                                            && albumOwnership == "allow"
-                                            && mediaOwnership == "allow"),
+                                    isEnabled = destinationPolicy.canCopyTo(album = item),
                                     onItemClick = { album ->
                                         if (album.isLocked) {
                                             if (!biometricState.isSupported) {
@@ -352,7 +353,7 @@ fun <T : Media> CopyMediaSheet(
                                 item {
                                     AlbumComponent(
                                         album = Album.NewAlbum,
-                                        isEnabled = true,
+                                        isEnabled = destinationPolicy.canCopyToNewAlbum,
                                         onItemClick = {
                                             scope.launch(Dispatchers.Main) {
                                                 newAlbumSheetState.show()
@@ -377,19 +378,9 @@ fun <T : Media> CopyMediaSheet(
                                 items = filteredUngroupedAlbums,
                                 key = { item -> item.toString() }
                             ) { item ->
-                                val mediaVolume = (mediaList.firstOrNull()?.volume ?: item.volume)
-                                val albumOwnership =
-                                    item.relativePath.substringBeforeLast("Android/media/", "allow")
-                                val mediaOwnership =
-                                    mediaList.firstOrNull()?.relativePath?.substringBeforeLast(
-                                        "Android/media/",
-                                        "allow"
-                                    ) ?: albumOwnership
                                 AlbumComponent(
                                     album = item,
-                                    isEnabled = hasFullMediaAccess || (item.volume == mediaVolume
-                                            && albumOwnership == "allow"
-                                            && mediaOwnership == "allow"),
+                                    isEnabled = destinationPolicy.canCopyTo(album = item),
                                     onItemClick = { album ->
                                         if (album.isLocked) {
                                             if (!biometricState.isSupported) {
@@ -450,13 +441,7 @@ fun <T : Media> CopyMediaSheet(
 
     AddAlbumSheet(
         sheetState = newAlbumSheetState,
-        onFinish = { newAlbum ->
-            if (hasFullMediaAccess) {
-                copyMedia(newAlbum)
-            } else {
-                copyMedia("Pictures/$newAlbum")
-            }
-        },
+        onFinish = { albumPath -> copyMedia(path = albumPath) },
         onCancel = {
             if (newAlbumSheetState.isVisible) {
                 scope.launch(Dispatchers.Main) {
@@ -467,6 +452,7 @@ fun <T : Media> CopyMediaSheet(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 private suspend fun handleDismissRequest(
     sheetState: AppBottomSheetState,
     uiState: CopyMediaUiState,
@@ -474,7 +460,9 @@ private suspend fun handleDismissRequest(
 ) {
     when (uiState) {
         is CopyMediaUiState.Copying -> {
-            sheetState.show()
+            // The copy can start while the sheet is already sliding away. AppBottomSheetState still
+            // counts it as visible then, and its show() does nothing.
+            sheetState.sheetState.show()
         }
 
         is CopyMediaUiState.Failed,

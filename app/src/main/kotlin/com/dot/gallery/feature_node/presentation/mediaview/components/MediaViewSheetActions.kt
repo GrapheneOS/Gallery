@@ -51,15 +51,12 @@ import com.dot.gallery.feature_node.data.util.isVideo
 import com.dot.gallery.feature_node.domain.model.AlbumState
 import com.dot.gallery.feature_node.presentation.collection.CollectionViewModel
 import com.dot.gallery.feature_node.presentation.collection.components.AddToCollectionSheet
-import com.dot.gallery.feature_node.presentation.exif.CopyMediaSheet
-import com.dot.gallery.feature_node.presentation.exif.MoveMediaSheet
 import com.dot.gallery.feature_node.presentation.util.LocalHazeState
 import com.dot.gallery.feature_node.presentation.util.copyMediaToClipboard
 import com.dot.gallery.feature_node.presentation.util.launchEditImageIntent
 import com.dot.gallery.feature_node.presentation.util.launchEditIntent
 import com.dot.gallery.feature_node.presentation.util.launchOpenWithIntent
 import com.dot.gallery.feature_node.presentation.util.launchUseAsIntent
-import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.shareMedia
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
@@ -70,12 +67,12 @@ import kotlinx.coroutines.launch
 fun <T : Media> MediaViewSheetActions(
     media: T,
     albumsState: State<AlbumState>,
+    onCopyClick: () -> Unit,
+    onMoveClick: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val copySheetState = rememberAppBottomSheetState()
-    val moveSheetState = rememberAppBottomSheetState()
     var showCollectionSheet by rememberSaveable { mutableStateOf(false) }
 
     val defaultEditor by Settings.Misc.rememberDefaultImageEditor()
@@ -130,14 +127,14 @@ fun <T : Media> MediaViewSheetActions(
                 ActionGridItem(
                     icon = Icons.Outlined.CopyAll,
                     text = copyText,
-                    onClick = { scope.launch { copySheetState.show() } },
+                    onClick = onCopyClick,
                 )
             )
             add(
                 ActionGridItem(
                     icon = Icons.AutoMirrored.Outlined.DriveFileMove,
                     text = moveText,
-                    onClick = { scope.launch { moveSheetState.show() } },
+                    onClick = onMoveClick,
                 )
             )
         }
@@ -199,21 +196,6 @@ fun <T : Media> MediaViewSheetActions(
                 }
             }
         }
-    }
-
-    if (albumsState.value.albums.isNotEmpty() && media.canMakeActions) {
-        CopyMediaSheet(
-            sheetState = copySheetState,
-            mediaList = listOf(media),
-            albumsState = albumsState,
-            onFinish = { },
-        )
-        MoveMediaSheet(
-            sheetState = moveSheetState,
-            mediaList = listOf(media),
-            albumState = albumsState,
-            onFinish = { },
-        )
     }
 
     if (media.isLocalContent && media.canMakeActions) {
