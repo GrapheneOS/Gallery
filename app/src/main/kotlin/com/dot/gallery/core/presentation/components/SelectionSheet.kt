@@ -6,6 +6,8 @@
 package com.dot.gallery.core.presentation.components
 
 import android.app.Activity
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -85,6 +87,7 @@ import com.dot.gallery.core.Settings.Misc.rememberShowSelectionTitles
 import com.dot.gallery.core.Settings.Misc.rememberTrashEnabled
 import com.dot.gallery.core.util.SdkCompat
 import com.dot.gallery.feature_node.data.model.Media
+import com.dot.gallery.feature_node.data.util.isImage
 import com.dot.gallery.feature_node.domain.model.ActionCondition
 import com.dot.gallery.feature_node.domain.model.MediaMetadataState
 import com.dot.gallery.feature_node.domain.model.MediaState
@@ -100,15 +103,19 @@ import com.dot.gallery.feature_node.presentation.trashed.components.TrashDialogA
 import com.dot.gallery.feature_node.presentation.trashed.components.resolveTrashDialogAction
 import com.dot.gallery.feature_node.presentation.util.LocalHazeState
 import com.dot.gallery.feature_node.presentation.util.launchEditIntent
+import com.dot.gallery.feature_node.presentation.util.launchWriteRequest
 import com.dot.gallery.feature_node.presentation.util.rememberActivityResult
 import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.rememberMediaInfo
 import com.dot.gallery.feature_node.presentation.util.shareMedia
+import com.dot.gallery.feature_node.presentation.util.writeRequest
 import com.dot.gallery.ui.theme.Shapes
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
 import kotlinx.coroutines.launch
+
+private const val TAG = "SelectionSheet"
 
 @OptIn(ExperimentalMaterial3WindowSizeClassApi::class, ExperimentalHazeMaterialsApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -146,6 +153,16 @@ fun <T : Media> BoxScope.SelectionSheet(
             }
         }
     )
+    val selectedImages by rememberedDerivedState(selectedMedia) {
+        selectedMedia.filter { it.isImage }
+    }
+    val rotateSelectedImages = {
+        for (image in selectedImages) {
+            handler.rotateImage(media = image, degrees = 90)
+        }
+        selector.clearSelection()
+    }
+    val rotationAccess = rememberActivityResult(onResultOk = rotateSelectedImages)
     val windowSizeClass = calculateWindowSizeClass(LocalActivity.current as Activity)
     val tabletMode = remember(windowSizeClass) {
         windowSizeClass.widthSizeClass > WindowWidthSizeClass.Compact
@@ -309,7 +326,12 @@ fun <T : Media> BoxScope.SelectionSheet(
             }
             // Middle actions — full-width pill buttons
             sanitizedConfig.middleActions.forEach { action ->
-                val isVisible = isActionVisible(action, collectionId, showFavoriteButton)
+                val isVisible = isActionVisible(
+                    action = action,
+                    collectionId = collectionId,
+                    showFavoriteButton = showFavoriteButton,
+                    hasImages = selectedImages.isNotEmpty(),
+                )
                 if (isVisible) {
                     when (action) {
                         SelectionAction.COLLECTION -> {
@@ -366,7 +388,12 @@ fun <T : Media> BoxScope.SelectionSheet(
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 sanitizedConfig.bottomActions.forEach { action ->
-                    val isVisible = isActionVisible(action, collectionId, showFavoriteButton)
+                    val isVisible = isActionVisible(
+                        action = action,
+                        collectionId = collectionId,
+                        showFavoriteButton = showFavoriteButton,
+                        hasImages = selectedImages.isNotEmpty(),
+                    )
                     if (isVisible) {
                         when (action) {
                             SelectionAction.SHARE -> {
@@ -450,10 +477,16 @@ fun <T : Media> BoxScope.SelectionSheet(
                                     tabletMode = tabletMode,
                                     title = stringResource(action.labelRes)
                                 ) {
-                                    selectedMedia.forEach { media ->
-                                        handler.rotateImage(media, 90)
+                                    try {
+                                        rotationAccess.launchWriteRequest(
+                                            request = selectedImages.writeRequest(context.contentResolver),
+                                            onGranted = rotateSelectedImages,
+                                        )
+                                    } catch (exception: IllegalArgumentException) {
+                                        // MediaStore limits how many files one request can hold.
+                                        Log.w(TAG, "Could not request write access", exception)
+                                        Toast.makeText(context, R.string.error_toast, Toast.LENGTH_LONG).show()
                                     }
-                                    selector.clearSelection()
                                 }
                             }
                             else -> {} // Top-zone actions don't appear in bottom bar
@@ -556,11 +589,13 @@ private fun isActionVisible(
     action: SelectionAction,
     collectionId: Long?,
     showFavoriteButton: Boolean,
+    hasImages: Boolean,
 ): Boolean {
     return when (action.requiresCondition) {
         ActionCondition.NONE -> true
         ActionCondition.SUPPORTS_FAVORITES -> showFavoriteButton && SdkCompat.supportsFavorites
         ActionCondition.IN_COLLECTION -> collectionId != null
+        ActionCondition.HAS_IMAGES -> hasImages
     }
 }
 

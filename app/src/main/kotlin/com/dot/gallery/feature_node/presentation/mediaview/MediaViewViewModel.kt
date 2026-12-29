@@ -55,7 +55,7 @@ class MediaViewViewModel @Inject constructor(
     private val _uiEvents = MutableSharedFlow<MediaViewEvent>(extraBufferCapacity = 1)
     val uiEvents: SharedFlow<MediaViewEvent> = _uiEvents
 
-    private var rotateWorkId: UUID? = null
+    private val rotatingMediaIds = mutableSetOf<Long>()
 
     // ======================== On-demand Metadata Fetching ========================
 
@@ -275,19 +275,23 @@ class MediaViewViewModel @Inject constructor(
     // ======================== Image Rotation ========================
 
     fun rotateImage(media: Media, degrees: Int) {
+        // A second tap before the preview resets would turn the saved photo again.
+        if (!rotatingMediaIds.add(media.id)) {
+            return
+        }
+
         val id = workManager.rotateImage(media, degrees)
-        rotateWorkId = id
-        observeRotateWork(id)
+        observeRotateWork(id = id, mediaId = media.id)
     }
 
-    private fun observeRotateWork(id: UUID) {
+    private fun observeRotateWork(id: UUID, mediaId: Long) {
         viewModelScope.launch {
             workManager.getWorkInfoByIdFlow(id).filterNotNull().collect { info ->
                 if (info.state.isFinished) {
                     when (info.state) {
                         WorkInfo.State.SUCCEEDED -> {
                             delay(300) // wait for media store to be updated
-                            _uiEvents.emit(MediaViewEvent.ScrollToFirstPage)
+                            _uiEvents.emit(MediaViewEvent.RotationSaved(mediaId = mediaId))
                         }
 
                         WorkInfo.State.FAILED -> {
@@ -300,7 +304,7 @@ class MediaViewViewModel @Inject constructor(
 
                         else -> Unit
                     }
-                    rotateWorkId = null
+                    rotatingMediaIds.remove(mediaId)
                 }
             }
         }
@@ -328,7 +332,7 @@ class MediaViewViewModel @Inject constructor(
     }
 
     sealed interface MediaViewEvent {
-        data object ScrollToFirstPage : MediaViewEvent
+        data class RotationSaved(val mediaId: Long) : MediaViewEvent
 
         data class ShowMessage(
             @param:StringRes val messageResource: Int,

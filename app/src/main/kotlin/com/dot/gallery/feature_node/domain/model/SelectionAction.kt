@@ -33,6 +33,7 @@ enum class ActionCondition {
     NONE,
     SUPPORTS_FAVORITES,
     IN_COLLECTION,
+    HAS_IMAGES,
 }
 
 @Serializable
@@ -107,6 +108,7 @@ enum class SelectionAction(
         labelRes = R.string.rotate,
         descriptionRes = R.string.action_desc_rotate,
         zone = ActionZone.BOTTOM,
+        requiresCondition = ActionCondition.HAS_IMAGES,
     );
 
     val icon: ImageVector
