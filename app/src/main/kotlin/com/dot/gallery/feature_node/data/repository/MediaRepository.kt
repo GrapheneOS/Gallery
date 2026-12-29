@@ -186,6 +186,8 @@ interface MediaRepository {
 
     /**
      * @throws UnsupportedMediaFormatException when metadata of this format cannot be removed
+     * @throws DamagedImageException when writing failed halfway; the original is then saved as a new
+     * image on the next start
      * @throws IOException when the image could not be cleaned; its content is then unchanged
      * @throws SecurityException when the image is not writable
      */

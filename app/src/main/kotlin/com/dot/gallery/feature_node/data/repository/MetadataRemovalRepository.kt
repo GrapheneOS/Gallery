@@ -92,6 +92,9 @@ internal class MetadataRemovalRepositoryImpl @Inject constructor(
                         )
                         replaceContent(uri = uri, media = descriptor, workspace = workspace)
                     }
+                } catch (exception: IllegalArgumentException) {
+                    // MediaStore reports storage this way when it was removed in the meantime.
+                    throw IOException("The storage with the image is not available", exception)
                 } finally {
                     // The record stays only when the image could not be put back.
                     if (!File(workspace, REPLACEMENT_FILE).exists()) {
@@ -108,11 +111,16 @@ internal class MetadataRemovalRepositoryImpl @Inject constructor(
                 for (workspace in workspacesDirectory.listFiles().orEmpty()) {
                     try {
                         recoverOriginal(workspace = workspace)
+                        // Without the record, a start after an interruption only deletes the rest.
+                        File(workspace, REPLACEMENT_FILE).delete()
                         workspace.deleteRecursively()
                     } catch (exception: IOException) {
                         Log.w(TAG, "Could not recover an image", exception)
                     } catch (exception: SecurityException) {
                         // Without access an intact image looks the same as a damaged one.
+                        Log.w(TAG, "Could not recover an image", exception)
+                    } catch (exception: IllegalArgumentException) {
+                        // MediaStore reports storage this way when it was removed during the recovery.
                         Log.w(TAG, "Could not recover an image", exception)
                     } catch (exception: IllegalStateException) {
                         // MediaStore is not available, so the files wait for the next start.
@@ -148,6 +156,8 @@ internal class MetadataRemovalRepositoryImpl @Inject constructor(
         if (cleaned.length() == 0L) {
             throw IOException("The cleaned copy is empty")
         }
+        // After a power loss the recovery compares the image with this copy.
+        FileInputStream(cleaned).use { input -> input.fd.sync() }
         if (!hasContent(media = media.fileDescriptor, expected = original)) {
             throw IOException("The image was changed by another app")
         }
@@ -206,12 +216,15 @@ internal class MetadataRemovalRepositoryImpl @Inject constructor(
         val details = contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
             when {
                 !cursor.moveToFirst() -> null
-                else -> MediaDetails(
-                    displayName = cursor.getString(0),
-                    mimeType = cursor.getString(1),
-                    file = File(cursor.getString(2)),
-                    volumeName = cursor.getString(3),
-                )
+
+                else -> {
+                    MediaDetails(
+                        displayName = cursor.getString(0),
+                        mimeType = cursor.getString(1),
+                        file = File(cursor.getString(2)),
+                        volumeName = cursor.getString(3),
+                    )
+                }
             }
         }
         return details ?: throw FileNotFoundException("$uri is not in MediaStore")
@@ -223,8 +236,10 @@ internal class MetadataRemovalRepositoryImpl @Inject constructor(
             record.exists() -> readReplacement(record = record)
             else -> null
         }
-        // Without a complete record the image was not touched yet.
-        if (replacement == null) {
+        val original = File(workspace, ORIGINAL_FILE)
+        // Without a complete record the image was not touched yet, or only the copies are left to
+        // delete. Without the original there is nothing to give back.
+        if (replacement == null || !original.exists()) {
             return
         }
 
@@ -233,7 +248,6 @@ internal class MetadataRemovalRepositoryImpl @Inject constructor(
         }
 
         val uri = replacement.uri.toUri()
-        val original = File(workspace, ORIGINAL_FILE)
         val cleaned = File(workspace, CLEANED_FILE)
         val isIntact = hasContent(uri = uri, expected = original) ||
                 hasContent(uri = uri, expected = cleaned)
@@ -257,14 +271,16 @@ internal class MetadataRemovalRepositoryImpl @Inject constructor(
             put(MediaStore.MediaColumns.MIME_TYPE, replacement.mimeType)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val images = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val images = MediaStore.Images.Media.getContentUri(replacement.volumeName)
         val uri = contentResolver.insert(images, values)
             ?: throw IOException("Could not add the recovered image")
         var isPublished = false
         try {
-            val output = contentResolver.openOutputStream(uri)
+            val media = contentResolver.openFileDescriptor(uri, "w")
                 ?: throw IOException("Could not open the recovered image")
-            output.use { original.inputStream().use { input -> input.copyTo(it) } }
+            media.use { descriptor ->
+                overwrite(media = descriptor.fileDescriptor, content = original)
+            }
 
             val published = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             isPublished = contentResolver.update(uri, published, null, null) > 0

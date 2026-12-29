@@ -17,7 +17,6 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -128,6 +127,18 @@ internal class MetadataRemovalRepositoryTest {
     }
 
     @Test
+    fun removeMetadata_storageRemovedMeanwhile_failsWithIOException() {
+        runTest {
+            every { contentResolver.query(any(), any(), any(), any(), any()) } throws IllegalArgumentException()
+
+            val thrown = runCatching { removeMetadata() }.exceptionOrNull()
+
+            assertTrue(thrown is IOException)
+            assertEquals(emptyList<File>(), workspaces())
+        }
+    }
+
+    @Test
     fun removeMetadata_originalCannotBePutBack_reportsDamageAndKeepsOriginal() {
         runTest {
             stubImage(writeMode = ParcelFileDescriptor.MODE_READ_ONLY)
@@ -142,20 +153,63 @@ internal class MetadataRemovalRepositoryTest {
     @Test
     fun recover_imageLeftDamaged_savesOriginalAsNewImage() {
         runTest {
-            val recoveredImage = ByteArrayOutputStream()
+            val recoveredImage = temporaryFolder.newFile()
             val values = slot<ContentValues>()
             every { contentResolver.insert(any(), capture(values)) } returns recoveredUri
-            every { contentResolver.openOutputStream(recoveredUri) } returns recoveredImage
+            stubRecoveredImage(file = recoveredImage)
             every { contentResolver.update(recoveredUri, any(), null, null) } returns 1
             interruptReplacement()
             image.writeBytes(cleanedBytes.copyOf(newSize = 2))
 
             repository.recoverInterruptedRemovals()
 
-            assertArrayEquals(originalBytes, recoveredImage.toByteArray())
+            assertArrayEquals(originalBytes, recoveredImage.readBytes())
             assertEquals("photo.jpg", values.captured.getAsString(MediaStore.MediaColumns.DISPLAY_NAME))
             assertEquals("image/jpeg", values.captured.getAsString(MediaStore.MediaColumns.MIME_TYPE))
             assertEquals(emptyList<File>(), workspaces())
+        }
+    }
+
+    @Test
+    fun recover_imageOnSecondaryVolume_savesOriginalThere() {
+        runTest {
+            val collection = slot<Uri>()
+            every { contentResolver.insert(capture(collection), any()) } returns recoveredUri
+            stubRecoveredImage(file = temporaryFolder.newFile())
+            every { contentResolver.update(recoveredUri, any(), null, null) } returns 1
+            interruptReplacement()
+            image.writeBytes(cleanedBytes.copyOf(newSize = 2))
+
+            repository.recoverInterruptedRemovals()
+
+            assertEquals(Uri.parse("content://media/$VOLUME_NAME/images/media"), collection.captured)
+        }
+    }
+
+    @Test
+    fun recover_storageRemovedMeanwhile_keepsOriginalForNextStart() {
+        runTest {
+            every { contentResolver.insert(any(), any()) } throws IllegalArgumentException()
+            interruptReplacement()
+            image.writeBytes(cleanedBytes.copyOf(newSize = 2))
+
+            repository.recoverInterruptedRemovals()
+
+            assertArrayEquals(originalBytes, File(workspaces().single(), "original").readBytes())
+        }
+    }
+
+    @Test
+    fun recover_originalMissing_addsNothingAndDeletesRecord() {
+        runTest {
+            interruptReplacement()
+            image.writeBytes(cleanedBytes.copyOf(newSize = 2))
+            check(File(workspaces().single(), "original").delete())
+
+            repository.recoverInterruptedRemovals()
+
+            assertEquals(emptyList<File>(), workspaces())
+            verify(exactly = 0) { contentResolver.insert(any(), any()) }
         }
     }
 
@@ -194,7 +248,7 @@ internal class MetadataRemovalRepositoryTest {
     fun recover_savingFails_leavesNoPendingImageAndKeepsOriginalForNextStart() {
         runTest {
             every { contentResolver.insert(any(), any()) } returns recoveredUri
-            every { contentResolver.openOutputStream(recoveredUri) } throws FileNotFoundException()
+            every { contentResolver.openFileDescriptor(recoveredUri, "w") } throws FileNotFoundException()
             every { contentResolver.delete(recoveredUri, null, null) } returns 1
             interruptReplacement()
             image.writeBytes(cleanedBytes.copyOf(newSize = 2))
@@ -243,6 +297,12 @@ internal class MetadataRemovalRepositoryTest {
             MatrixCursor(secondArg<Array<String>>()).apply {
                 addRow(arrayOf(image.name, "image/jpeg", image.absolutePath, VOLUME_NAME))
             }
+        }
+    }
+
+    private fun stubRecoveredImage(file: File) {
+        every { contentResolver.openFileDescriptor(recoveredUri, "w") } answers {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY)
         }
     }
 

@@ -72,6 +72,26 @@ internal class MetadataRemovalRepositoryDeviceTest {
     }
 
     @Test
+    fun remove_hdrPng_keepsGainMap() {
+        for (mode in MetadataRemovalMode.entries) {
+            val uri = insertImage(
+                mimeType = "image/png",
+                bytes = privateImage(format = Bitmap.CompressFormat.PNG, gainmap = grayGainmap()),
+            )
+            val original = decode(uri = uri)
+            assertNotNull(original.gainmap)
+
+            removeMetadata(uri = uri, mode = mode)
+
+            assertNull(readExif(uri = uri).latLong)
+            assertTrue(
+                requireNotNull(original.gainmap).gainmapContents
+                    .sameAs(requireNotNull(decode(uri = uri).gainmap).gainmapContents),
+            )
+        }
+    }
+
+    @Test
     fun removeLocation_everyFormat_removesOnlyPosition() {
         val formats = mapOf(
             "image/jpeg" to Bitmap.CompressFormat.JPEG,
@@ -119,9 +139,13 @@ internal class MetadataRemovalRepositoryDeviceTest {
     }
 
     private fun ultraHdrJpeg(): ByteArray {
+        return privateImage(format = Bitmap.CompressFormat.JPEG, gainmap = grayGainmap())
+    }
+
+    private fun grayGainmap(): Gainmap {
         val gainmapContents = Bitmap.createBitmap(16, 12, Bitmap.Config.ARGB_8888)
         gainmapContents.eraseColor(Color.GRAY)
-        return privateImage(format = Bitmap.CompressFormat.JPEG, gainmap = Gainmap(gainmapContents))
+        return Gainmap(gainmapContents)
     }
 
     private fun privateImage(format: Bitmap.CompressFormat, gainmap: Gainmap?): ByteArray {
