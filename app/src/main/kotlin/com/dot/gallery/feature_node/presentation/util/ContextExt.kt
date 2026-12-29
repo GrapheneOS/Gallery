@@ -343,6 +343,12 @@ fun Context.tryStartActivity(
     }
 }
 
+/** Always returns false, so that a failed action can return the result of this call. */
+internal fun Context.showErrorToast(): Boolean {
+    Toast.makeText(this, getString(R.string.error_toast), Toast.LENGTH_SHORT).show()
+    return false
+}
+
 fun Context.launchViewUri(uri: String): Boolean {
     val intent = Intent(
         Intent.ACTION_VIEW,
@@ -388,9 +394,13 @@ fun Context.launchEditImageIntent(
     uri: Uri,
     showError: Boolean = true,
 ): Boolean {
+    val authorizedUri = uri.authorizedUri(this)
+    if (authorizedUri == null) {
+        return showError && showErrorToast()
+    }
     val intent = Intent(Intent.ACTION_EDIT).apply {
         addCategory(Intent.CATEGORY_DEFAULT)
-        setDataAndType(uri.authorizedUri(this@launchEditImageIntent), "image/*")
+        setDataAndType(authorizedUri, "image/*")
         putExtra("mimeType", "image/*")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         setPackage(packageName)
@@ -403,13 +413,14 @@ fun Context.launchEditImageIntent(
 }
 
 fun <T: Media>  Context.launchEditIntent(media: T): Boolean {
+    val uri = media.getUri().authorizedUri(this) ?: return showErrorToast()
     if (media.isImage) {
-        EditActivity.launchEditor(this@launchEditIntent, media.getUri().authorizedUri(this@launchEditIntent))
+        EditActivity.launchEditor(this@launchEditIntent, uri)
         return true
     } else {
         val intent = Intent(Intent.ACTION_EDIT).apply {
             addCategory(Intent.CATEGORY_DEFAULT)
-            setDataAndType(media.getUri().authorizedUri(this@launchEditIntent), media.mimeType)
+            setDataAndType(uri, media.mimeType)
             putExtra("mimeType", media.mimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -421,9 +432,11 @@ fun <T: Media>  Context.launchEditIntent(media: T): Boolean {
 }
 
 suspend fun <T: Media> Context.launchUseAsIntent(media: T): Boolean {
+    val uri = media.getUri().authorizedUri(this)
+        ?: return withContext(Dispatchers.Main) { showErrorToast() }
     val intent = Intent(Intent.ACTION_ATTACH_DATA).apply {
         addCategory(Intent.CATEGORY_DEFAULT)
-        setDataAndType(media.getUri().authorizedUri(this@launchUseAsIntent), media.mimeType)
+        setDataAndType(uri, media.mimeType)
         putExtra("mimeType", media.mimeType)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
@@ -436,9 +449,11 @@ suspend fun <T: Media> Context.launchUseAsIntent(media: T): Boolean {
 }
 
 suspend fun <T: Media> Context.launchOpenWithIntent(media: T): Boolean {
+    val uri = media.getUri().authorizedUri(this)
+        ?: return withContext(Dispatchers.Main) { showErrorToast() }
     val intent = Intent(Intent.ACTION_VIEW).apply {
         addCategory(Intent.CATEGORY_DEFAULT)
-        setDataAndType(media.getUri().authorizedUri(this@launchOpenWithIntent), media.mimeType)
+        setDataAndType(uri, media.mimeType)
         putExtra("mimeType", media.mimeType)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }

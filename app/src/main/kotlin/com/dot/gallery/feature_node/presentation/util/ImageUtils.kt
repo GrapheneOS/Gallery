@@ -192,30 +192,34 @@ fun <T : Media> rememberMediaInfo(
     }
 }
 
-fun Uri.authorizedUri(context: Context): Uri = if (this.toString()
-        .startsWith("content://")
-) this else FileProvider.getUriForFile(
-    context,
-    BuildConfig.CONTENT_AUTHORITY,
-    this.toFile()
-)
+/** Returns null for a file that can't be shared with other apps. */
+fun Uri.authorizedUri(context: Context): Uri? {
+    return when (scheme) {
+        ContentResolver.SCHEME_CONTENT -> this
+
+        else -> {
+            try {
+                FileProvider.getUriForFile(context, BuildConfig.CONTENT_AUTHORITY, toFile())
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+    }
+}
 
 fun <T : Media> Context.copyMediaToClipboard(media: T) {
     val clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
     val uri = media.getUri().authorizedUri(this)
+    if (uri == null) {
+        showErrorToast()
+        return
+    }
     val clip = android.content.ClipData.newUri(contentResolver, media.label, uri)
     clipboardManager.setPrimaryClip(clip)
 }
 
 fun <T : Media> Context.shareMedia(media: T): Boolean {
-    val originalUri = media.getUri()
-    val uri = if (originalUri.toString()
-            .startsWith("content://")
-    ) originalUri else FileProvider.getUriForFile(
-        this,
-        BuildConfig.CONTENT_AUTHORITY,
-        originalUri.toFile()
-    )
+    val uri = media.getUri().authorizedUri(this) ?: return showErrorToast()
 
     val shareIntent = ShareCompat
         .IntentBuilder(this)
@@ -229,6 +233,9 @@ fun <T : Media> Context.shareMedia(media: T): Boolean {
 }
 
 fun <T : Media> Context.shareMedia(mediaList: List<T>): Boolean {
+    val uris = mediaList.map { media ->
+        media.getUri().authorizedUri(this) ?: return showErrorToast()
+    }
     val mimeTypes =
         if (mediaList.find { it.duration != null } != null) {
             if (mediaList.find { it.duration == null } != null) "video/*,image/*" else "video/*"
@@ -237,9 +244,7 @@ fun <T : Media> Context.shareMedia(mediaList: List<T>): Boolean {
     val shareCompat = ShareCompat
         .IntentBuilder(this)
         .setType(mimeTypes)
-    mediaList.forEach {
-        shareCompat.addStream(it.getUri())
-    }
+    uris.forEach(shareCompat::addStream)
     return tryStartActivity(
         intent = shareCompat.createChooserIntent(),
         errorMessage = getString(R.string.error_toast),
