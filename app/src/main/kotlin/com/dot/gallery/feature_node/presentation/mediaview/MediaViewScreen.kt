@@ -125,8 +125,10 @@ import com.dot.gallery.feature_node.presentation.util.ProvideInsets
 import com.dot.gallery.feature_node.presentation.util.ViewScreenConstants.BOTTOM_BAR_HEIGHT
 import com.dot.gallery.feature_node.presentation.util.ViewScreenConstants.ImageOnly
 import com.dot.gallery.feature_node.presentation.util.getMediaAppBarDate
+import com.dot.gallery.feature_node.presentation.util.launchWriteRequest
 import com.dot.gallery.feature_node.presentation.util.mediaSharedElement
 import com.dot.gallery.feature_node.presentation.util.printWarning
+import com.dot.gallery.feature_node.presentation.util.rememberActivityResult
 import com.dot.gallery.feature_node.presentation.util.rememberGestureNavigationEnabled
 import com.dot.gallery.feature_node.presentation.util.rememberNavigationBarHeight
 import com.dot.gallery.feature_node.presentation.util.rememberNavigationBarOnSides
@@ -134,6 +136,7 @@ import com.dot.gallery.feature_node.presentation.util.rememberWindowInsetsContro
 import com.dot.gallery.feature_node.presentation.util.setHdrMode
 import com.dot.gallery.feature_node.presentation.util.shareMedia
 import com.dot.gallery.feature_node.presentation.util.toggleSystemBars
+import com.dot.gallery.feature_node.presentation.util.writeRequest
 import com.dot.gallery.ui.theme.isDarkTheme
 import com.github.panpf.sketch.BitmapImage
 import com.github.panpf.sketch.request.ImageRequest
@@ -367,6 +370,21 @@ fun <T : Media> MediaViewScreen(
     // Tagged with the media id rather than scoped to the pager page: grouped media share a page,
     // so page-scoped state outlives a member switch and applies one photo's angle to another.
     var pendingRotation by rememberSaveable { mutableStateOf<PendingRotation?>(null) }
+    // The current photo may be another one: the list can change behind the system dialog.
+    val rotationTarget by rememberedDerivedState(mediaState.value, pendingRotation) {
+        mediaState.value.media.find { it.id == pendingRotation?.mediaId }
+    }
+    val rotatedPages = remember { mutableMapOf<Long, Int>() }
+    val savePendingRotation = {
+        val pending = pendingRotation
+        val target = rotationTarget
+
+        if (target != null && pending != null) {
+            rotatedPages[target.id] = pagerState.currentPage
+            rotateImage(target, pending.degrees)
+        }
+    }
+    val rotationAccess = rememberActivityResult(onResultOk = savePendingRotation)
 
     val activity = LocalActivity.current
     val window = LocalWindowInfo.current
@@ -584,12 +602,23 @@ fun <T : Media> MediaViewScreen(
     LaunchedEffect(Unit) {
         uiEvents.collect { event ->
             when (event) {
-                MediaViewEvent.ScrollToFirstPage -> {
+                is MediaViewEvent.RotationSaved -> {
                     // Only emitted once the rotation is written to disk; the preview angle would
                     // otherwise stack on top of the already-rotated file.
-                    pendingRotation = null
-                    pagerState.animateScrollToPage(0)
+                    if (pendingRotation?.mediaId == event.mediaId) {
+                        pendingRotation = null
+                    }
+
+                    // The photo may have lost its capture date and moved to another page.
+                    val newPage = pagerItems.indexOfFirst { it.id == event.mediaId }
+                    val isOnSamePage = rotatedPages.remove(event.mediaId) == pagerState.currentPage
+
+                    if (newPage != -1 && isOnSamePage) {
+                        // Scrolling fails while a finger is on the pager and would end this effect.
+                        launch { pagerState.scrollToPage(newPage) }
+                    }
                 }
+
                 is MediaViewEvent.ShowMessage -> {
                     Toast.makeText(
                         context,
@@ -880,10 +909,17 @@ fun <T : Media> MediaViewScreen(
                     isMotionPlaying = motionPhotoState.isPlaying,
                     onToggleMotionPhoto = { motionPhotoState.togglePlayback() },
                     rotateImage = {
-                        val target = currentMedia
-                        val pending = pendingRotation
-                        if (target != null && pending != null && pending.mediaId == target.id) {
-                            rotateImage(target, pending.degrees)
+                        val target = rotationTarget
+
+                        if (target != null) {
+                            rotationAccess.launchWriteRequest(
+                                request = when {
+                                    // MediaStore can't grant access to a file it doesn't own.
+                                    target.readUriOnly -> null
+                                    else -> target.writeRequest(context.contentResolver)
+                                },
+                                onGranted = savePendingRotation,
+                            )
                         }
                     },
                     onShowInfo = {

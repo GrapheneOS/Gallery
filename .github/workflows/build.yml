@@ -69,5 +69,5 @@ jobs:
           disable-animations: true
           script: >-
             ./gradlew :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.dot.gallery.feature_node.data.data_source.mediastore.queries.MediaFlowPagingDeviceTest,com.dot.gallery.feature_node.presentation.main.ExportedEntryPointsDeviceTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.dot.gallery.feature_node.data.data_source.mediastore.queries.MediaFlowPagingDeviceTest,com.dot.gallery.feature_node.presentation.main.ExportedEntryPointsDeviceTest,com.dot.gallery.core.workers.RotateMediaWorkerDeviceTest
             --no-daemon

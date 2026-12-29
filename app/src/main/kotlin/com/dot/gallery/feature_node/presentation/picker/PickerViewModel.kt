@@ -15,6 +15,7 @@ import com.dot.gallery.feature_node.data.model.Album
 import com.dot.gallery.feature_node.data.model.IgnoredAlbum
 import com.dot.gallery.feature_node.data.model.LockedAlbum
 import com.dot.gallery.feature_node.data.model.Media
+import com.dot.gallery.feature_node.data.model.withPickedCovers
 import com.dot.gallery.feature_node.data.repository.MediaRepository
 import com.dot.gallery.feature_node.domain.model.AlbumState
 import com.dot.gallery.feature_node.domain.model.MediaMetadataState
@@ -122,16 +123,10 @@ open class PickerViewModel @Inject constructor(
             repository.getAlbumThumbnails(),
         ) { blacklisted, lockedAlbums, albumsResult, thumbnails ->
             val lockedIds = lockedAlbums.mapTo(HashSet()) { it.id }
-            val thumbnailMap = thumbnails.associateBy { it.albumId }
-            val data = (albumsResult.data ?: emptyList()).toMutableList().apply {
-                removeAll { album -> blacklisted.any { it.matchesAlbum(album) && it.hiddenInAlbums } }
-            }.map { album ->
-                val customThumbnail = thumbnailMap[album.id]
-                album.copy(
-                    isLocked = album.id in lockedIds,
-                    uri = customThumbnail?.thumbnailUri ?: album.uri,
-                )
-            }
+            val data = (albumsResult.data ?: emptyList())
+                .withPickedCovers(thumbnails = thumbnails)
+                .filterNot { album -> blacklisted.any { it.matchesAlbum(album) && it.hiddenInAlbums } }
+                .map { album -> album.copy(isLocked = album.id in lockedIds) }
             val error = if (albumsResult is Resource.Error) albumsResult.message
                 ?: "An error occurred" else ""
             if (data.isEmpty()) {

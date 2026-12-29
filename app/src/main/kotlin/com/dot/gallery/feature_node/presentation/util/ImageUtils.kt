@@ -165,8 +165,8 @@ fun Uri.writeRequest(
 }
 
 /**
- * Launch an [IntentSenderRequest] or, if [request] is null (API 29 with legacy storage),
- * directly invoke [onGranted] since write permission is already available.
+ * Launch an [IntentSenderRequest] or directly invoke [onGranted] if [request] is null: write
+ * permission is already available (API 29 with legacy storage), or MediaStore can't grant it.
  */
 fun ActivityResultLauncher<IntentSenderRequest>.launchWriteRequest(
     request: IntentSenderRequest?,

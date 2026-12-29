@@ -24,6 +24,7 @@ import com.dot.gallery.feature_node.data.model.PinnedAlbum
 import com.dot.gallery.feature_node.data.model.ScannedMedia
 import com.dot.gallery.feature_node.data.model.TimelineSettings
 import com.dot.gallery.feature_node.data.model.shouldIgnore
+import com.dot.gallery.feature_node.data.model.withPickedCovers
 import com.dot.gallery.feature_node.data.repository.MediaRepository
 import com.dot.gallery.feature_node.data.util.MediaGroupType
 import com.dot.gallery.feature_node.data.util.MediaOrder
@@ -319,11 +320,8 @@ class MediaDistributorImpl @Inject constructor(
             @Suppress("UNCHECKED_CAST")
             val collectionAlbumIds = values[11] as Set<Long>
             val newOrder = settings?.albumMediaOrder ?: albumOrder
-            val data = newOrder.sortAlbums(result.data ?: emptyList()).map { album ->
-                val thumbnail = thumbnails.find { it.albumId == album.id }
-                if (thumbnail == null) return@map album
-                album.copy(uri = thumbnail.thumbnailUri)
-            }
+            val data = newOrder.sortAlbums(result.data ?: emptyList())
+                .withPickedCovers(thumbnails = thumbnails)
             val cleanData = data.removeBlacklisted(blacklistedAlbums)
                 .mapPinned(pinnedAlbums)
                 .mapLocked(lockedAlbums)
