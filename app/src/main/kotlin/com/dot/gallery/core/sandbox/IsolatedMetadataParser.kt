@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.ParcelFileDescriptor
+import android.os.RemoteException
 import com.dot.gallery.core.metadata.MetadataRemovalMode
 import com.dot.gallery.core.metadata.UnsupportedMediaFormatException
 import com.dot.gallery.core.sandbox.IsolatedMetadataService.Companion.KEY_ERROR
@@ -43,11 +44,10 @@ import com.dot.gallery.feature_node.presentation.util.printWarning
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
-import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -69,6 +69,10 @@ class IsolatedMetadataParser(private val context: Context) {
     @Volatile
     private var bound = false
 
+    /** The main thread may not know yet that the service died, for example of a damaged file. */
+    private val isConnected: Boolean
+        get() = bound && serviceMessenger?.binder?.isBinderAlive == true
+
     private val bindMutex = Mutex()
 
     private val connection = object : ServiceConnection {
@@ -88,20 +92,20 @@ class IsolatedMetadataParser(private val context: Context) {
     // ── Lifecycle ─────────────────────────────────────────────────────────
 
     suspend fun ensureBound() {
-        if (bound && serviceMessenger != null) return
+        if (isConnected) return
         bindMutex.withLock {
-            if (bound && serviceMessenger != null) return
+            if (isConnected) return
             withContext(Dispatchers.Main) {
                 val intent = Intent(context, IsolatedMetadataService::class.java)
                 context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             }
             // Wait for connection (up to 5s)
             var attempts = 0
-            while (serviceMessenger == null && attempts < 50) {
+            while (!isConnected && attempts < 50) {
                 kotlinx.coroutines.delay(100)
                 attempts++
             }
-            if (serviceMessenger == null) {
+            if (!isConnected) {
                 printWarning("IsolatedMetadataParser: bind timed out after 5s")
             }
         }
@@ -368,7 +372,7 @@ class IsolatedMetadataParser(private val context: Context) {
         }
 
     /**
-     * Writes [source] without metadata to [destination].
+     * Writes [source] without metadata to [destination]. Opens both files on the caller's thread.
      *
      * @throws UnsupportedMediaFormatException when metadata of this format cannot be removed
      * @throws IOException when the service failed or could not be reached
@@ -379,45 +383,55 @@ class IsolatedMetadataParser(private val context: Context) {
         mediaId: Long,
         mode: MetadataRemovalMode,
     ) {
-        withContext(Dispatchers.IO) {
-            val connection = bindPerFile(mediaId = mediaId)
-            if (connection == null) {
-                ensureBound()
+        val connection = bindPerFile(mediaId = mediaId)
+        if (connection == null) {
+            ensureBound()
+        }
+        try {
+            val messenger = connection?.messenger
+                ?: serviceMessenger
+                ?: throw IOException("The metadata service is not available")
+            val reply = sendAndReceive(
+                messenger = messenger,
+                what = MSG_REMOVE_METADATA,
+                data = createRemovalRequest(source = source, destination = destination, mode = mode),
+                timeout = removalTimeout,
+            ) ?: throw IOException("The metadata service could not clean the file")
+            if (reply.getBoolean(KEY_IS_UNSUPPORTED)) {
+                throw UnsupportedMediaFormatException("Metadata of this file cannot be removed")
             }
-            try {
-                val messenger = connection?.messenger
-                    ?: serviceMessenger
-                    ?: throw IOException("The metadata service is not available")
-                val request = Bundle().apply {
-                    putParcelable(
-                        KEY_PFD,
-                        ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY),
-                    )
-                    putParcelable(
-                        KEY_OUTPUT_PFD,
-                        ParcelFileDescriptor.open(
-                            destination,
-                            ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_WRITE_ONLY,
-                        ),
-                    )
-                    putString(KEY_REMOVAL_MODE, mode.name)
-                }
-                val reply = sendAndReceive(
-                    messenger = messenger,
-                    what = MSG_REMOVE_METADATA,
-                    data = request,
-                    timeout = removalTimeout,
-                ) ?: throw IOException("The metadata service could not clean the file")
-                if (reply.getBoolean(KEY_IS_UNSUPPORTED)) {
-                    throw UnsupportedMediaFormatException("Metadata of this file cannot be removed")
-                }
-            } finally {
-                connection?.let(::unbindPerFile)
+        } finally {
+            if (connection != null) {
+                unbindPerFile(connection = connection)
             }
         }
     }
 
     // ── IPC internals ─────────────────────────────────────────────────────
+
+    /** Sending the request closes its descriptors. */
+    private fun createRemovalRequest(
+        source: File,
+        destination: File,
+        mode: MetadataRemovalMode,
+    ): Bundle {
+        val sourceDescriptor = ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
+        val destinationDescriptor = try {
+            ParcelFileDescriptor.open(
+                destination,
+                ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_WRITE_ONLY,
+            )
+        } catch (exception: IOException) {
+            sourceDescriptor.close()
+            throw exception
+        }
+
+        return Bundle().apply {
+            putParcelable(KEY_PFD, sourceDescriptor)
+            putParcelable(KEY_OUTPUT_PFD, destinationDescriptor)
+            putString(KEY_REMOVAL_MODE, mode.name)
+        }
+    }
 
     private suspend fun sendAndReceive(what: Int, data: Bundle): Bundle? {
         val messenger = serviceMessenger
@@ -435,44 +449,48 @@ class IsolatedMetadataParser(private val context: Context) {
         data: Bundle,
         timeout: Duration = serviceTimeout,
     ): Bundle? {
-        return withTimeoutOrNull(timeout) {
-            suspendCancellableCoroutine { cont ->
-                val replyHandler = Handler(Looper.getMainLooper()) { msg ->
-                    val result = msg.data
-                    if (result.getBoolean(KEY_ERROR, false)) {
-                        val errorMsg = result.getString(
-                            IsolatedMetadataService.Companion.KEY_ERROR_MESSAGE,
-                            "Unknown error"
-                        )
-                        printWarning("IsolatedMetadataParser: service error: $errorMsg")
-                        if (cont.isActive) cont.resume(null)
-                    } else {
-                        if (cont.isActive) cont.resume(result)
-                    }
-                    true
+        val reply = CompletableDeferred<Bundle?>()
+        val replyHandler = Handler(Looper.getMainLooper()) { msg ->
+            val result = msg.data
+            when {
+                result.getBoolean(KEY_ERROR, false) -> {
+                    val errorMsg = result.getString(
+                        IsolatedMetadataService.Companion.KEY_ERROR_MESSAGE,
+                        "Unknown error",
+                    )
+                    printWarning("IsolatedMetadataParser: service error: $errorMsg")
+                    reply.complete(null)
                 }
 
-                val msg = Message.obtain().apply {
-                    this.what = what
-                    this.data = data
-                    this.replyTo = Messenger(replyHandler)
-                }
-
-                try {
-                    messenger.send(msg)
-                } catch (exception: Exception) {
-                    printWarning("IsolatedMetadataParser: send failed: ${exception.message}")
-                    if (cont.isActive) {
-                        cont.resume(null)
-                    }
-                } finally {
-                    closeRequestFileDescriptor(data = data)
-                }
-
-                cont.invokeOnCancellation {
-                    // Nothing to clean up; the service will finish and the reply is ignored
-                }
+                else -> reply.complete(result)
             }
+            true
+        }
+        // A damaged file can crash the service, which then never replies.
+        val deathRecipient = IBinder.DeathRecipient {
+            printWarning("IsolatedMetadataParser: service died")
+            reply.complete(null)
+        }
+        val msg = Message.obtain().apply {
+            this.what = what
+            this.data = data
+            this.replyTo = Messenger(replyHandler)
+        }
+
+        try {
+            messenger.binder.linkToDeath(deathRecipient, 0)
+            messenger.send(msg)
+        } catch (exception: RemoteException) {
+            printWarning("IsolatedMetadataParser: send failed: ${exception.message}")
+            return null
+        } finally {
+            closeRequestFileDescriptor(data = data)
+        }
+
+        try {
+            return withTimeoutOrNull(timeout) { reply.await() }
+        } finally {
+            messenger.binder.unlinkToDeath(deathRecipient, 0)
         }
     }
 

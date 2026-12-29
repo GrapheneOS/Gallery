@@ -98,7 +98,10 @@ class IsolatedMetadataService : Service() {
         val source = input.getParcelable(KEY_PFD, ParcelFileDescriptor::class.java)
         val destination = input.getParcelable(KEY_OUTPUT_PFD, ParcelFileDescriptor::class.java)
         val mode = MetadataRemovalMode.entries.find { it.name == input.getString(KEY_REMOVAL_MODE) }
-        if (source == null || destination == null || mode == null) {
+        val hasDescriptors = source != null && destination != null
+        if (!hasDescriptors || mode == null) {
+            source?.close()
+            destination?.close()
             throw IOException("Incomplete request to remove metadata")
         }
 
