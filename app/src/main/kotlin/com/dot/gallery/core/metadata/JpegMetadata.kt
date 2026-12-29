@@ -2,7 +2,6 @@ package com.dot.gallery.core.metadata
 
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 private const val MARKER_PREFIX = 0xFF
 private const val TEMPORARY = 0x01
@@ -72,19 +71,20 @@ internal fun removeJpegMetadata(source: ByteArray, mode: MetadataRemovalMode): B
     val payloads = filterPayloads(source = source, segments = image.segments, mode = mode)
     val trailer = cleanTrailer(source = source, start = image.end, mode = mode)
     val output = ByteArrayOutputStream(source.size)
-    var directoryStart: Int? = null
+    var directoryRange: IntRange? = null
     var directoryShift = 0
 
     output.writeMarker(marker = START_OF_IMAGE)
     for ((segment, payload) in image.segments.zip(payloads)) {
         val isDirectory = segment.marker == APP2 &&
                 payload?.matchesAt(offset = 0, expected = multiPictureHeader) == true
-        val isWritten = payload != null && (!isDirectory || trailer != null)
+        // The directory lists the images of the trailer.
+        val isWritten = !isDirectory || trailer != null
         if (payload != null && isWritten) {
             output.writeMarker(marker = segment.marker)
             output.write(ByteBuffer.allocate(2).putShort((payload.size + 2).toShort()).array())
             if (isDirectory) {
-                directoryStart = output.size()
+                directoryRange = output.size() until output.size() + payload.size
                 directoryShift = output.size() - segment.payloadStart
             }
             output.write(payload)
@@ -94,12 +94,14 @@ internal fun removeJpegMetadata(source: ByteArray, mode: MetadataRemovalMode): B
     output.writeMarker(marker = END_OF_IMAGE)
 
     val imageEnd = output.size()
-    trailer?.let { bytes -> output.write(bytes) }
+    if (trailer != null) {
+        output.write(trailer)
+    }
     val result = output.toByteArray()
-    directoryStart?.let { start ->
+    if (directoryRange != null) {
         moveMultiPictureEntries(
             image = result,
-            directoryStart = start,
+            directoryRange = directoryRange,
             directoryShift = directoryShift,
             imageShift = imageEnd - image.end,
         )
@@ -129,6 +131,7 @@ private fun parseJpeg(source: ByteArray, start: Int): JpegImage {
             }
 
             TEMPORARY, in FIRST_RESTART..LAST_RESTART -> Unit
+
             else -> {
                 val segment = readSegment(source = source, marker = marker, lengthPosition = position)
                 segments += segment
@@ -204,14 +207,19 @@ private fun filterPayloads(
         when (segment.marker) {
             APP0 -> filterJfif(payload = payload)
             APP1 -> filterApp1(payload = payload, mode = mode, keepsExtendedXmp = keepsExtendedXmp)
-            APP2 -> payload.takeIf {
-                functionalApp2Headers.any { header -> payload.matchesAt(offset = 0, expected = header) }
+
+            APP2 -> {
+                payload.takeIf {
+                    functionalApp2Headers.any { header -> payload.matchesAt(offset = 0, expected = header) }
+                }
             }
 
-            APP13 -> filterHeadedPayload(payload = payload, header = photoshopHeader) { resources ->
-                when (mode) {
-                    MetadataRemovalMode.ALL -> null
-                    MetadataRemovalMode.LOCATION -> filterPhotoshopLocation(resources = resources)
+            APP13 -> {
+                filterHeadedPayload(payload = payload, header = photoshopHeader) { resources ->
+                    when (mode) {
+                        MetadataRemovalMode.ALL -> null
+                        MetadataRemovalMode.LOCATION -> filterPhotoshopLocation(resources = resources)
+                    }
                 }
             }
 
@@ -228,8 +236,11 @@ private fun filterJfif(payload: ByteArray): ByteArray? {
     return when {
         payload.size < JFIF_BYTES || !payload.matchesAt(offset = 0, expected = jfifHeader) -> null
         payload.size == JFIF_BYTES -> payload
-        else -> payload.copyOf(newSize = JFIF_BYTES).also { header ->
-            header.fill(element = 0, fromIndex = JFIF_THUMBNAIL_WIDTH)
+
+        else -> {
+            payload.copyOf(newSize = JFIF_BYTES).also { header ->
+                header.fill(element = 0, fromIndex = JFIF_THUMBNAIL_WIDTH)
+            }
         }
     }
 }
@@ -373,16 +384,15 @@ private fun cleanEmbeddedJpeg(media: ByteArray, start: Int, mode: MetadataRemova
 /** Offsets in the directory count from its own header, which moves along with the segments. */
 private fun moveMultiPictureEntries(
     image: ByteArray,
-    directoryStart: Int,
+    directoryRange: IntRange,
     directoryShift: Int,
     imageShift: Int,
 ) {
-    val headerStart = directoryStart + multiPictureHeader.size
-    val byteOrder = when (image[headerStart]) {
-        'I'.code.toByte() -> ByteOrder.LITTLE_ENDIAN
-        else -> ByteOrder.BIG_ENDIAN
-    }
-    val buffer = ByteBuffer.wrap(image, headerStart, image.size - headerStart).slice().order(byteOrder)
+    val headerStart = directoryRange.first + multiPictureHeader.size
+    // A copy, so that a damaged directory cannot point to the bytes after its segment.
+    val tiff = image.copyOfRange(fromIndex = headerStart, toIndex = directoryRange.last + 1)
+    val buffer = tiffBuffer(tiff = tiff)
+        ?: throw MalformedMediaException(message = "The directory of embedded images has a wrong header")
     try {
         val directory = buffer.getInt(4)
         val tagCount = buffer.getShort(directory).toInt() and 0xFFFF
@@ -404,6 +414,7 @@ private fun moveMultiPictureEntries(
     } catch (_: IndexOutOfBoundsException) {
         throw MalformedMediaException(message = "The directory of embedded images is damaged")
     }
+    tiff.copyInto(destination = image, destinationOffset = headerStart)
 }
 
 private fun ByteArrayOutputStream.writeMarker(marker: Int) {

@@ -131,6 +131,40 @@ internal class JpegMetadataTest {
     }
 
     @Test
+    fun remove_damagedImageDirectory_isRefused() {
+        val header = "MM".toByteArray() + shortBytes(42) + intBytes(8)
+        // Two entries of 16 bytes are announced, and the segment ends before the first one.
+        val entriesOutsideSegment = header + shortBytes(1) + shortBytes(0xB002) + shortBytes(7) +
+                intBytes(32) + intBytes(ENTRIES_OFFSET) + intBytes(0)
+        val unknownByteOrder = "XX".toByteArray() + header.drop(2) + shortBytes(0)
+        val wrongMagicNumber = "MM".toByteArray() + shortBytes(43) + intBytes(8) + shortBytes(0)
+        val directories = listOf(entriesOutsideSegment, unknownByteOrder, wrongMagicNumber, ByteArray(0))
+
+        for (directory in directories) {
+            val source = jpeg(
+                jpegSegment(marker = 0xE2, payload = "MPF\u0000".toByteArray() + directory),
+                jpegSegment(marker = 0xFE, payload = AUTHOR.toByteArray()),
+            ) + jpeg()
+
+            assertThrows(MalformedMediaException::class.java) {
+                removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+            }
+        }
+    }
+
+    @Test
+    fun remove_fileTypeTextInVendorTrailer_erasesTrailerAndKeepsSecondImage() {
+        val boxSizes = listOf(0, 4, 0x12345678)
+        for (boxSize in boxSizes) {
+            val vendorData = intBytes(boxSize) + "ftyp $AUTHOR".toByteArray()
+
+            val cleaned = removeMetadata(source = jpeg() + jpeg() + vendorData, mode = MetadataRemovalMode.ALL)
+
+            assertArrayEquals(jpeg() + jpeg() + ByteArray(vendorData.size), cleaned)
+        }
+    }
+
+    @Test
     fun removeAll_motionPhoto_keepsVideoSamplesAtSameDistanceFromEnd() {
         val video = motionVideo(dataTracks = emptyList(), samples = "picture and sound")
         val source = jpeg(exifSegment(tiff = privateExif())) + "padding".toByteArray() + video
@@ -179,6 +213,89 @@ internal class JpegMetadataTest {
             assertFalse(cleaned.contains(text = "camm"))
             assertTrue(cleaned.contains(text = "avc1"))
             assertTrue(cleaned.contains(text = "picture" + "\u0000".repeat(PLACE.length * 2) + "sound"))
+        }
+    }
+
+    @Test
+    fun remove_dataTrackWithCompactSampleSizes_erasesItsSamples() {
+        for (sizeBits in listOf(4, 8, 16)) {
+            val track = videoTrack(
+                format = "camm",
+                handler = "meta",
+                samples = listOf(PLACE.length, PLACE.length + 1, PLACE.length),
+                sizeBits = sizeBits,
+            )
+            val video = motionVideo(dataTracks = listOf(track), samples = "picture$PLACE$PLACE-${PLACE}sound")
+
+            val cleaned = removeMetadata(source = jpeg() + video, mode = MetadataRemovalMode.ALL)
+
+            assertTrue(cleaned.contains(text = "picture" + "\u0000".repeat(PLACE.length * 3 + 1) + "sound"))
+        }
+    }
+
+    @Test
+    fun remove_dataTrackBetweenSound_erasesOnlyItsChunks() {
+        val firstChunk = SAMPLES_START + PICTURE_BYTES
+        val secondChunk = firstChunk + PLACE.length + "sound".length
+        val thirdChunk = secondChunk + PLACE.length + "sound".length
+        val track = videoTrack(
+            format = "camm",
+            handler = "meta",
+            samples = List(size = 4) { PLACE.length },
+            chunkRuns = listOf(1 to 1, 3 to 2),
+            chunkOffsets = listOf(firstChunk, secondChunk, thirdChunk),
+        )
+        val video = motionVideo(
+            dataTracks = listOf(track),
+            samples = "picture${PLACE}sound${PLACE}sound$PLACE${PLACE}sound",
+        )
+
+        val cleaned = removeMetadata(source = jpeg() + video, mode = MetadataRemovalMode.ALL)
+
+        val erased = "\u0000".repeat(PLACE.length)
+        assertTrue(cleaned.contains(text = "picture${erased}sound${erased}sound$erased${erased}sound"))
+    }
+
+    @Test
+    fun remove_dataTrackWithoutSamples_isAccepted() {
+        val track = videoTrack(
+            format = "camm",
+            handler = "meta",
+            samples = emptyList(),
+            chunkRuns = emptyList(),
+            chunkOffsets = emptyList(),
+        )
+        val video = motionVideo(dataTracks = listOf(track), samples = "picture")
+
+        val cleaned = removeMetadata(source = jpeg() + video, mode = MetadataRemovalMode.ALL)
+
+        assertTrue(cleaned.contains(text = "picture"))
+        assertFalse(cleaned.contains(text = "camm"))
+    }
+
+    @Test
+    fun remove_dataTrackWithChunksOutOfOrder_isRefused() {
+        val firstChunk = SAMPLES_START + PICTURE_BYTES
+        val invalidRuns = listOf(
+            listOf(2 to 2),
+            listOf(0 to 1),
+            listOf(1 to 1, 1 to 1),
+            listOf(1 to 1, 3 to 1, 2 to 1),
+            emptyList(),
+        )
+        for (chunkRuns in invalidRuns) {
+            val track = videoTrack(
+                format = "camm",
+                handler = "meta",
+                samples = listOf(PLACE.length, PLACE.length),
+                chunkRuns = chunkRuns,
+                chunkOffsets = listOf(firstChunk, firstChunk + PLACE.length),
+            )
+            val video = motionVideo(dataTracks = listOf(track), samples = "picture$PLACE$PLACE")
+
+            assertThrows(MalformedMediaException::class.java) {
+                removeMetadata(source = jpeg() + video, mode = MetadataRemovalMode.ALL)
+            }
         }
     }
 
@@ -246,7 +363,8 @@ internal class JpegMetadataTest {
 
     @Test
     fun remove_motionPhotoWithoutVideoDescription_isRefused() {
-        val video = mp4Box(type = "ftyp", payload = "isom".toByteArray())
+        val video = mp4Box(type = "ftyp", payload = "isom".toByteArray() + ByteArray(4)) +
+                mp4Box(type = "mdat", payload = "picture".toByteArray())
 
         assertThrows(MalformedMediaException::class.java) {
             removeMetadata(source = jpeg() + video, mode = MetadataRemovalMode.ALL)
@@ -390,27 +508,52 @@ internal class JpegMetadataTest {
                 mp4Box(type = "moov", payload = movieHeader + tracks + userData)
     }
 
-    /** A track that stores all [samples], given by their sizes, in one chunk. */
+    /**
+     * A track with [samples] given by their sizes, all in one chunk unless stated otherwise.
+     *
+     * @param chunkRuns the first chunk of each run, and how many samples its chunks have
+     */
     private fun videoTrack(
         format: String,
         handler: String,
         samples: List<Int>,
         samplesStart: Int = SAMPLES_START + PICTURE_BYTES,
+        sizeBits: Int = 32,
+        chunkRuns: List<Pair<Int, Int>> = listOf(1 to samples.size),
+        chunkOffsets: List<Int> = listOf(samplesStart),
     ): ByteArray {
         val description = intBytes(0) + intBytes(1) + mp4Box(type = format, payload = ByteArray(8))
-        val sizes = samples.fold(initial = intBytes(0) + intBytes(0) + intBytes(samples.size)) { all, size ->
-            all + intBytes(size)
+        val runs = chunkRuns.fold(initial = intBytes(0) + intBytes(chunkRuns.size)) { all, (chunk, count) ->
+            all + intBytes(chunk) + intBytes(count) + intBytes(1)
+        }
+        val offsets = chunkOffsets.fold(initial = intBytes(0) + intBytes(chunkOffsets.size)) { all, offset ->
+            all + intBytes(offset)
         }
         val sampleTable = mp4Box(type = "stsd", payload = description) +
-                mp4Box(type = "stsz", payload = sizes) +
-                mp4Box(
-                    type = "stsc",
-                    payload = intBytes(0) + intBytes(1) + intBytes(1) + intBytes(samples.size) + intBytes(1),
-                ) +
-                mp4Box(type = "stco", payload = intBytes(0) + intBytes(1) + intBytes(samplesStart))
+                sampleSizes(samples = samples, sizeBits = sizeBits) +
+                mp4Box(type = "stsc", payload = runs) +
+                mp4Box(type = "stco", payload = offsets)
         val media = mp4Box(type = "hdlr", payload = intBytes(0) + intBytes(0) + handler.toByteArray() + ByteArray(13)) +
                 mp4Box(type = "minf", payload = mp4Box(type = "stbl", payload = sampleTable))
         return mp4Box(type = "trak", payload = mp4Box(type = "mdia", payload = media))
+    }
+
+    private fun sampleSizes(samples: List<Int>, sizeBits: Int): ByteArray {
+        val packedSizes = when (sizeBits) {
+            4 -> samples.chunked(size = 2) { pair -> (pair.first() * 16 + pair.getOrElse(1) { 0 }).toByte() }
+                .toByteArray()
+
+            8 -> samples.map { size -> size.toByte() }.toByteArray()
+            16 -> samples.fold(initial = ByteArray(0)) { all, size -> all + shortBytes(size) }
+            else -> samples.fold(initial = ByteArray(0)) { all, size -> all + intBytes(size) }
+        }
+        return when (sizeBits) {
+            32 -> mp4Box(type = "stsz", payload = intBytes(0) + intBytes(0) + intBytes(samples.size) + packedSizes)
+
+            else -> {
+                mp4Box(type = "stz2", payload = intBytes(0) + intBytes(sizeBits) + intBytes(samples.size) + packedSizes)
+            }
+        }
     }
 
     companion object {

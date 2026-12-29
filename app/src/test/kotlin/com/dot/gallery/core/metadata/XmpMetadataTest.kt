@@ -29,6 +29,7 @@ internal class XmpMetadataTest {
         val metadata = XMPMetaFactory.parseFromBuffer(filtered)
         assertFalse(filtered.contains(text = AUTHOR))
         assertEquals("1", metadata.getPropertyString(CAMERA_NAMESPACE, "MotionPhoto"))
+        assertEquals("4321", metadata.getPropertyString(CAMERA_NAMESPACE, "MotionPhotoVideoOffset"))
         assertEquals("1.0", metadata.getPropertyString("http://ns.adobe.com/hdr-gain-map/1.0/", "Version"))
         assertEquals(
             "4321",
@@ -194,6 +195,7 @@ internal class XmpMetadataTest {
     companion object {
         private const val CAMERA_NAMESPACE = "http://ns.google.com/photos/1.0/camera/"
         private const val FUNCTIONAL_PROPERTIES = "<GCamera:MotionPhoto>1</GCamera:MotionPhoto>" +
+                "<GCamera:MotionPhotoVideoOffset>4321</GCamera:MotionPhotoVideoOffset>" +
                 "<hdrgm:Version>1.0</hdrgm:Version>" +
                 "<Container:Directory><rdf:Seq><rdf:li rdf:parseType=\"Resource\">" +
                 "<Container:Item Item:Mime=\"video/mp4\" Item:Length=\"4321\"/>" +

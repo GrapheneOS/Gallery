@@ -64,6 +64,19 @@ internal class WebpMetadataTest {
     }
 
     @Test
+    fun remove_featuresOfWrongLength_isRefused() {
+        for (length in listOf(0, 1, 9, 11)) {
+            val features = webpChunk(type = "VP8X", data = ByteArray(length))
+
+            for (source in listOf(webp(features), webp(features, picture))) {
+                assertThrows(MalformedMediaException::class.java) {
+                    removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+                }
+            }
+        }
+    }
+
+    @Test
     fun remove_fileCutOffAnywhere_isRefused() {
         val source = webp(features(flags = EXIF_FLAG), picture, webpChunk(type = "EXIF", data = privateExif()))
 

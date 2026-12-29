@@ -14,6 +14,7 @@ internal class PngMetadataTest {
     private val pixels = pngChunk(type = "IDAT", data = "pixels".toByteArray())
     private val end = pngChunk(type = "IEND", data = ByteArray(0))
     private val time = pngChunk(type = "tIME", data = ByteArray(7) { 2 })
+    private val gainMapParameters = pngChunk(type = "gmAP", data = ByteArray(4))
     private val author = pngChunk(type = "tEXt", data = "Author\u0000$AUTHOR".toByteArray())
 
     @Test
@@ -74,6 +75,57 @@ internal class PngMetadataTest {
     }
 
     @Test
+    fun remove_unknownChunkMarkedAsCritical_isDropped() {
+        for (type in listOf("PrVt", "\u00C0rVt")) {
+            val source = png(header, pngChunk(type = type, data = PLACE.toByteArray()), pixels, end)
+
+            for (mode in MetadataRemovalMode.entries) {
+                assertArrayEquals(png(header, pixels, end), removeMetadata(source = source, mode = mode))
+            }
+        }
+    }
+
+    @Test
+    fun removeAll_hdrGainMap_keepsItWithoutMetadata() {
+        val source = hdrPng(gainMap = png(header, author, gainMapParameters, pixels, end))
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+
+        assertArrayEquals(hdrPng(gainMap = png(header, gainMapParameters, pixels, end)), cleaned)
+    }
+
+    @Test
+    fun removeLocation_hdrGainMap_keepsItWithoutPlace() {
+        val place = pngChunk(type = "tEXt", data = "exif:GPSLatitude\u0000$PLACE".toByteArray())
+        val source = hdrPng(gainMap = png(header, author, place, gainMapParameters, pixels, end))
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.LOCATION)
+
+        assertArrayEquals(hdrPng(gainMap = png(header, author, gainMapParameters, pixels, end)), cleaned)
+    }
+
+    @Test
+    fun remove_gainMapInsideGainMap_isDropped() {
+        val nested = pngChunk(type = "gdAT", data = png(header, author, pixels, end))
+        val source = hdrPng(gainMap = png(header, nested, pixels, end))
+
+        val cleaned = removeMetadata(source = source, mode = MetadataRemovalMode.ALL)
+
+        assertArrayEquals(hdrPng(gainMap = png(header, pixels, end)), cleaned)
+    }
+
+    @Test
+    fun remove_gainMapInUnknownFormat_isRefused() {
+        val source = hdrPng(gainMap = AUTHOR.toByteArray())
+
+        for (mode in MetadataRemovalMode.entries) {
+            assertThrows(MalformedMediaException::class.java) {
+                removeMetadata(source = source, mode = mode)
+            }
+        }
+    }
+
+    @Test
     fun remove_fileCutOffAnywhere_isRefused() {
         val source = png(header, pngChunk(type = "eXIf", data = privateExif()), pixels, end)
 
@@ -82,6 +134,10 @@ internal class PngMetadataTest {
                 removeMetadata(source = source.copyOf(newSize = length), mode = MetadataRemovalMode.ALL)
             }
         }
+    }
+
+    private fun hdrPng(gainMap: ByteArray): ByteArray {
+        return png(header, gainMapParameters, pngChunk(type = "gdAT", data = gainMap), pixels, end)
     }
 
     private fun xmpChunk(properties: String): ByteArray {

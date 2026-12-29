@@ -111,6 +111,7 @@ internal fun tiff(
             directories.write(intBytes(value = field.count, order = order))
             when {
                 field.value.size <= 4 -> directories.write(field.value.copyOf(newSize = 4))
+
                 else -> {
                     directories.write(intBytes(value = valuesStart + values.size(), order = order))
                     values.write(field.value)
@@ -196,7 +197,7 @@ internal fun jpeg(vararg segments: ByteArray): ByteArray {
 }
 
 internal fun pngChunk(type: String, data: ByteArray): ByteArray {
-    val typeAndData = type.toByteArray() + data
+    val typeAndData = type.toByteArray(Charsets.ISO_8859_1) + data
     val checksum = CRC32()
     checksum.update(typeAndData)
     return intBytes(value = data.size) + typeAndData + intBytes(value = checksum.value.toInt())

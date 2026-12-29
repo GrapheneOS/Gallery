@@ -8,11 +8,13 @@ private const val LENGTH_AND_TYPE_BYTES = 8
 private const val CHECKSUM_BYTES = 4
 private const val MAX_KEYWORD_BYTES = 79
 private const val XMP_KEYWORD = "XML:com.adobe.xmp"
+private const val GAIN_MAP_IMAGE = "gdAT"
 
 private val pngSignature = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
-private val keptAncillaryChunks = setOf(
+private val keptChunks = setOf(
+    "IHDR", "PLTE", "IDAT", "IEND",
     "tRNS", "cHRM", "gAMA", "iCCP", "sRGB", "sBIT", "cICP", "mDCV", "cLLI", "bKGD", "pHYs", "hIST",
-    "sPLT", "acTL", "fcTL", "fdAT",
+    "sPLT", "acTL", "fcTL", "fdAT", "gmAP",
 )
 
 /** The bytes between the keyword and the text of an uncompressed iTXt chunk without a language. */
@@ -28,13 +30,17 @@ internal fun isPng(source: ByteArray): Boolean {
 }
 
 internal fun removePngMetadata(source: ByteArray, mode: MetadataRemovalMode): ByteArray {
+    return rewritePng(source = source, mode = mode, isGainMap = false)
+}
+
+private fun rewritePng(source: ByteArray, mode: MetadataRemovalMode, isGainMap: Boolean): ByteArray {
     val output = ByteArrayOutputStream(source.size)
     output.write(pngSignature)
     var position = pngSignature.size
     do {
         val chunk = readChunk(source = source, start = position)
         when {
-            chunk.type.first().isUpperCase() || chunk.type in keptAncillaryChunks -> {
+            chunk.type in keptChunks -> {
                 output.write(source, position, chunk.end - position)
             }
 
@@ -43,8 +49,13 @@ internal fun removePngMetadata(source: ByteArray, mode: MetadataRemovalMode): By
                     fromIndex = position + LENGTH_AND_TYPE_BYTES,
                     toIndex = chunk.end - CHECKSUM_BYTES,
                 )
-                filterAncillaryChunk(type = chunk.type, data = data, mode = mode)
-                    ?.let { filtered -> output.writeChunk(type = chunk.type, data = filtered) }
+                val filtered = when {
+                    chunk.type == GAIN_MAP_IMAGE && !isGainMap -> filterGainMap(image = data, mode = mode)
+                    else -> filterMetadataChunk(type = chunk.type, data = data, mode = mode)
+                }
+                if (filtered != null) {
+                    output.writeChunk(type = chunk.type, data = filtered)
+                }
             }
         }
         position = chunk.end
@@ -71,7 +82,16 @@ private fun readChunk(source: ByteArray, start: Int): PngChunk {
     )
 }
 
-private fun filterAncillaryChunk(
+/** The HDR gain map is a whole PNG file, which can have its own metadata but no other gain map. */
+private fun filterGainMap(image: ByteArray, mode: MetadataRemovalMode): ByteArray {
+    if (!isPng(source = image)) {
+        throw MalformedMediaException(message = "The HDR gain map is not a PNG image")
+    }
+
+    return rewritePng(source = image, mode = mode, isGainMap = true)
+}
+
+private fun filterMetadataChunk(
     type: String,
     data: ByteArray,
     mode: MetadataRemovalMode,

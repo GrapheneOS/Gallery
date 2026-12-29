@@ -143,19 +143,22 @@ private fun copyDirectory(
     for (entry in entries) {
         val tag = source.unsignedShortAt(offset = entry)
         val isRetained = when (tag) {
-            TAG_EXIF_DIRECTORY, TAG_INTEROPERABILITY_DIRECTORY -> copyDirectory(
-                source = source,
-                output = output,
-                offset = source.getInt(entry + 8),
-                tags = when (tag) {
-                    TAG_EXIF_DIRECTORY -> retainedTags
-                    else -> retainedInteroperabilityTags
-                },
-                hasNextDirectory = false,
-                visitedDirectories = visitedDirectories,
-            )
+            TAG_EXIF_DIRECTORY, TAG_INTEROPERABILITY_DIRECTORY -> {
+                copyDirectory(
+                    source = source,
+                    output = output,
+                    offset = source.getInt(entry + 8),
+                    tags = when (tag) {
+                        TAG_EXIF_DIRECTORY -> retainedTags
+                        else -> retainedInteroperabilityTags
+                    },
+                    hasNextDirectory = false,
+                    visitedDirectories = visitedDirectories,
+                )
+            }
 
             TAG_THUMBNAIL_START, TAG_THUMBNAIL_BYTES -> hasThumbnail
+
             else -> {
                 tags.any { range -> tag in range } &&
                         copyValue(source = source, output = output, entry = entry)
@@ -203,11 +206,14 @@ private fun copyValue(source: ByteBuffer, output: ByteBuffer, entry: Int): Boole
         typeSize == 0 -> false
         valueBytes <= 4 -> true
         valueBytes > source.limit() -> false
-        else -> source.copyTo(
-            output = output,
-            start = source.getInt(entry + 8),
-            byteCount = valueBytes.toInt(),
-        )
+
+        else -> {
+            source.copyTo(
+                output = output,
+                start = source.getInt(entry + 8),
+                byteCount = valueBytes.toInt(),
+            )
+        }
     }
 }
 
@@ -215,7 +221,10 @@ private fun copyValue(source: ByteBuffer, output: ByteBuffer, entry: Int): Boole
 private fun copyThumbnail(source: ByteBuffer, output: ByteBuffer, entries: IntProgression): Boolean {
     val start = readNumber(buffer = source, entries = entries, tag = TAG_THUMBNAIL_START)
     val byteCount = readNumber(buffer = source, entries = entries, tag = TAG_THUMBNAIL_BYTES)
-    if (start == null || byteCount == null || !source.hasRange(start = start, byteCount = byteCount)) {
+    if (start == null || byteCount == null) {
+        return false
+    }
+    if (!source.hasRange(start = start, byteCount = byteCount)) {
         return false
     }
 
@@ -237,7 +246,8 @@ private fun readNumber(buffer: ByteBuffer, entries: IntProgression, tag: Int): I
         }
 }
 
-private fun tiffBuffer(tiff: ByteArray): ByteBuffer? {
+/** Null when [tiff] does not start with a TIFF header. */
+internal fun tiffBuffer(tiff: ByteArray): ByteBuffer? {
     if (tiff.size < HEADER_BYTES) {
         return null
     }
@@ -272,7 +282,8 @@ private fun ByteBuffer.unsignedShortAt(offset: Int): Int {
 }
 
 private fun ByteBuffer.hasRange(start: Int, byteCount: Int): Boolean {
-    return start >= 0 && byteCount >= 0 && start <= limit() - byteCount
+    val isNegative = start < 0 || byteCount < 0
+    return !isNegative && start <= limit() - byteCount
 }
 
 private fun ByteBuffer.copyTo(output: ByteBuffer, start: Int, byteCount: Int): Boolean {

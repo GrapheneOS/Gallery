@@ -50,6 +50,7 @@ internal fun filterPhotoshopLocation(resources: ByteArray): ByteArray? {
         }
         when {
             filteredData === data -> output.write(resources, position, resourceEnd - position)
+
             filteredData != null -> {
                 output.write(resources, position, dataStart - 4 - position)
                 output.write(ByteBuffer.allocate(4).putInt(filteredData.size).array())

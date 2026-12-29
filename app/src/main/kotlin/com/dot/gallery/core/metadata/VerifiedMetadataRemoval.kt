@@ -56,7 +56,9 @@ private fun isSamePicture(first: ByteArray, second: ByteArray): Boolean {
             firstPreview.height == secondPreview.height
     val hasSameColours = firstPreview.bitmap.colorSpace == secondPreview.bitmap.colorSpace &&
             firstPreview.bitmap.hasGainmap() == secondPreview.bitmap.hasGainmap()
-    return hasSameSize && hasSameColours && firstPreview.bitmap.sameAs(secondPreview.bitmap)
+    return hasSameSize &&
+            hasSameColours &&
+            firstPreview.bitmap.sameAs(secondPreview.bitmap)
 }
 
 private fun decodePreview(encoded: ByteArray): PicturePreview? {

@@ -37,7 +37,7 @@ private val expectedPrefixes = mapOf(
 
 /** Removing these would change how the picture is shown, not only what it says about its author. */
 private val functionalProperties = Regex(
-    pattern = "GCamera:(MotionPhoto|MicroVideo)(Version|Offset|PresentationTimestampUs)?" +
+    pattern = "GCamera:(MotionPhoto|MicroVideo)(Version|Offset|VideoOffset|PresentationTimestampUs)?" +
             "|GPano:(ProjectionType|UsePanoramaViewer|CroppedArea\\w+|FullPano\\w+)" +
             "|Container:Directory" +
             "|(hdrgm|HDRGainMap|apdi):\\w+",
@@ -81,6 +81,7 @@ private fun filterXmp(packet: ByteArray, metadata: XMPMeta, mode: MetadataRemova
     return when {
         !metadata.iterator().hasNext() -> null
         removableNames.isEmpty() && !namesDocument -> packet
+
         else -> {
             XMPMetaFactory.serializeToBuffer(
                 metadata,
@@ -97,11 +98,12 @@ private fun parseXmp(packet: ByteArray): XMPMeta? {
     registerExpectedPrefixes()
     // The same characters read in one-byte or two-byte encodings once the zero bytes are gone.
     val markup = String(packet, Charsets.ISO_8859_1).replace(oldValue = "\u0000", newValue = "")
-    val isTwoByteEncoded = packet.size > 1 && (packet[0] == 0.toByte() || packet[1] == 0.toByte())
+    val isTwoByteEncoded = packet.take(n = 2).any { byte -> byte == 0.toByte() }
 
     return when {
         "<!DOCTYPE" in markup || "<!ENTITY" in markup -> null
         isTwoByteEncoded -> XMPMetaFactory.parseFromBuffer(packet)
+
         else -> {
             val contentEnd = packet.indexOfLast { byte -> byte != 0.toByte() } + 1
             XMPMetaFactory.parseFromBuffer(packet.copyOf(newSize = contentEnd))
@@ -129,6 +131,7 @@ private fun removablePropertyNames(metadata: XMPMeta, mode: MetadataRemovalMode)
         val topLevelName = path.substringBefore('/').substringBefore('[')
         val isRemovable = when (mode) {
             MetadataRemovalMode.ALL -> !functionalProperties.matches(topLevelName)
+
             MetadataRemovalMode.LOCATION -> {
                 val leafName = path.substringAfterLast('/').substringBefore('[').substringAfter(':')
                 isLocationName(name = leafName) || canEmbeddedDataHoldPlace(value = property.value.orEmpty())

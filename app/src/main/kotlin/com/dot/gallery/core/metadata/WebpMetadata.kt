@@ -6,6 +6,7 @@ import java.nio.ByteOrder
 
 private const val FILE_HEADER_BYTES = 12
 private const val CHUNK_HEADER_BYTES = 8
+private const val FEATURES_BYTES = 10
 private const val FEATURE_FLAGS_OFFSET = FILE_HEADER_BYTES + CHUNK_HEADER_BYTES
 private const val EXIF_FLAG = 0x08
 private const val XMP_FLAG = 0x04
@@ -43,6 +44,10 @@ internal fun removeWebpMetadata(source: ByteArray, mode: MetadataRemovalMode): B
         }
 
         val type = String(source, position, 4, Charsets.ISO_8859_1)
+        if (type == "VP8X" && dataBytes != FEATURES_BYTES) {
+            throw MalformedMediaException(message = "WebP features have a wrong length at $position")
+        }
+
         val data = source.copyOfRange(fromIndex = dataStart, toIndex = dataStart + dataBytes)
         val filtered = when (type) {
             in pictureChunks -> data
