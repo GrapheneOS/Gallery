@@ -129,6 +129,8 @@ class AlbumsFlow(
                 val sizeIndex = it.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
                 val mimeTypeIndex = it.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
                 val volumeNameIndex = it.getColumnIndex(MediaStore.Files.FileColumns.VOLUME_NAME)
+                val generationIndex =
+                    it.getColumnIndex(MediaStore.Files.FileColumns.GENERATION_MODIFIED)
 
                 if (!it.moveToFirst()) {
                     return@use
@@ -140,6 +142,7 @@ class AlbumsFlow(
                     this[bucketId]?.also { album ->
                         album.count += 1
                         album.size += it.getLong(sizeIndex)
+                        album.generation = maxOf(album.generation, it.getLong(generationIndex))
                     } ?: run {
                         val albumId = it.getLong(albumIdIndex)
                         val id = it.getLong(idIndex)
@@ -158,7 +161,8 @@ class AlbumsFlow(
                             uri = mediaStoreItemUri(id = id, mimeType = mimeType, volumeName = volumeName),
                             pathToThumbnail = thumbnailPath,
                             relativePath = thumbnailRelativePath,
-                            timestamp = thumbnailDateTaken?.div(1000) ?: thumbnailDate
+                            timestamp = thumbnailDateTaken?.div(1000) ?: thumbnailDate,
+                            generation = it.getLong(generationIndex),
                         ).apply {
                             this.count += 1
                             this.size += size

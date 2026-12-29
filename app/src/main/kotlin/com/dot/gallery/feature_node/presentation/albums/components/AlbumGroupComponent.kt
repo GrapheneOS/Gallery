@@ -49,6 +49,7 @@ import com.dot.gallery.R
 import com.dot.gallery.feature_node.domain.model.AlbumGroupWithAlbums
 import com.dot.gallery.feature_node.presentation.common.components.OptionItem
 import com.dot.gallery.feature_node.presentation.common.components.OptionSheet
+import com.dot.gallery.feature_node.presentation.util.GlideInvalidation
 import com.dot.gallery.feature_node.presentation.util.formatSize
 import com.dot.gallery.feature_node.presentation.util.rememberAppBottomSheetState
 import com.dot.gallery.feature_node.presentation.util.rememberFeedbackManager
@@ -558,6 +559,7 @@ internal fun GroupThumbnailCell(
             requestBuilderTransform = {
                 it.centerCrop()
                     .diskCacheStrategy(DiskCacheStrategy.ALL)
+                    .signature(GlideInvalidation.signature(obj = album))
                     .thumbnail(it.clone().sizeMultiplier(0.4f))
             }
         )

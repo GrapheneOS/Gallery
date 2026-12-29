@@ -23,6 +23,8 @@ data class Album(
     val timestamp: Long,
     var count: Long = 0,
     var size: Long = 0,
+    /** Changes whenever the cover may have been edited: an edit can keep its date and size. */
+    var generation: Long = 0,
     val isPinned: Boolean = false,
     val isLocked: Boolean = false,
     val mergedAlbumIds: List<Long> = emptyList(),

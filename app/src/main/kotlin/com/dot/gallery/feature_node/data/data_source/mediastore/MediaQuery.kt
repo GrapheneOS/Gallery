@@ -77,6 +77,7 @@ object MediaQuery {
         MediaStore.Files.FileColumns.SIZE,
         MediaStore.Files.FileColumns.MIME_TYPE,
         MediaStore.Files.FileColumns.VOLUME_NAME,
+        MediaStore.Files.FileColumns.GENERATION_MODIFIED,
     )
 
     object Selection {
