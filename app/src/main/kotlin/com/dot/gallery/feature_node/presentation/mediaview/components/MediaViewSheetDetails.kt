@@ -191,7 +191,7 @@ fun <T : Media> MediaViewSheetDetails(
         ) {
             if (currentMedia != null) {
                 val scope = rememberCoroutineScope()
-                val removeMetadata = rememberMetadataRemoval(media = currentMedia)
+                val metadataRemoval = rememberMetadataRemoval(media = currentMedia)
 
                 val dateCaption = rememberMediaDateCaption(metadata, currentMedia)
                 val metadataSheetState = rememberAppBottomSheetState()
@@ -301,7 +301,9 @@ fun <T : Media> MediaViewSheetDetails(
                                                     color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.1f),
                                                     shape = RoundedCornerShape(12.dp)
                                                 )
-                                                .clickable { removeMetadata(MetadataRemovalMode.LOCATION) }
+                                                .clickable(enabled = !metadataRemoval.isRunning) {
+                                                    metadataRemoval.remove(MetadataRemovalMode.LOCATION)
+                                                }
                                                 .padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center
@@ -333,7 +335,9 @@ fun <T : Media> MediaViewSheetDetails(
                                                     state = LocalHazeState.current,
                                                     style = sheetCardButtonHazeStyle
                                                 )
-                                                .clickable { removeMetadata(MetadataRemovalMode.ALL) }
+                                                .clickable(enabled = !metadataRemoval.isRunning) {
+                                                    metadataRemoval.remove(MetadataRemovalMode.ALL)
+                                                }
                                                 .padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center

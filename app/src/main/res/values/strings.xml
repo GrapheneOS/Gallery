@@ -839,6 +839,6 @@
     <string name="metadata_removed" tools:ignore="MissingTranslation">Metadata deleted</string>
     <string name="location_removed" tools:ignore="MissingTranslation">Location deleted</string>
     <string name="metadata_removal_failed" tools:ignore="MissingTranslation">Couldn’t delete the metadata. The file wasn’t changed.</string>
-    <string name="metadata_removal_damaged" tools:ignore="MissingTranslation">The file may be damaged. Restart Gallery to save a copy of the original to Pictures.</string>
+    <string name="metadata_removal_damaged" tools:ignore="MissingTranslation">File may be damaged. Restart Gallery to save the original to Pictures.</string>
     <string name="metadata_removal_unsupported" tools:ignore="MissingTranslation">Deleting metadata isn’t supported for this type of file</string>
 </resources>

@@ -5,8 +5,10 @@ import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -28,66 +30,106 @@ private const val TAG = "MetadataRemoval"
 
 private val supportedMimeTypes = setOf("image/jpeg", "image/png", "image/webp")
 
-/** Returns an action that asks for write access to [media] and then removes its metadata. */
+/** [remove] asks for write access to the image first. It does nothing while [isRunning]. */
+@Immutable
+internal class MetadataRemoval(
+    val isRunning: Boolean,
+    val remove: (MetadataRemovalMode) -> Unit,
+)
+
 @Composable
-internal fun rememberMetadataRemoval(media: Media): (MetadataRemovalMode) -> Unit {
+internal fun rememberMetadataRemoval(media: Media): MetadataRemoval {
     val context = LocalContext.current
     val handler = LocalMediaHandler.current
     val scope = rememberCoroutineScope()
     var pendingMode by rememberSaveable { mutableStateOf<MetadataRemovalMode?>(null) }
     var pendingMediaId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Not saved: when the activity is recreated, the coroutine that would reset it is gone.
+    var isRunning by remember { mutableStateOf(false) }
 
     val removePending: () -> Unit = {
         val mode = pendingMode
         // The library may have changed under the system dialog and brought up another photo.
-        if (mode != null && pendingMediaId == media.id) {
+        val canRemove = mode != null && pendingMediaId == media.id
+        isRunning = canRemove
+        if (mode != null && canRemove) {
             scope.launch {
-                val message = removeMetadata(handler = handler, media = media, mode = mode)
-                context.showToast(message = message)
+                try {
+                    val failure = removeMetadata(handler = handler, media = media, mode = mode)
+                    context.showToast(message = removalMessage(mode = mode, failure = failure))
+                } finally {
+                    isRunning = false
+                }
             }
         }
         pendingMode = null
     }
-    val writeAccess = rememberActivityResult(onResultOk = removePending)
+    val writeAccess = rememberActivityResult(
+        onResultCanceled = {
+            pendingMode = null
+            isRunning = false
+        },
+        onResultOk = removePending,
+    )
 
-    return { mode ->
-        when (media.mimeType) {
-            in supportedMimeTypes -> {
-                pendingMode = mode
-                pendingMediaId = media.id
-                writeAccess.launchWriteRequest(
-                    request = media.writeRequest(contentResolver = context.contentResolver),
-                    onGranted = removePending,
-                )
+    return MetadataRemoval(
+        isRunning = isRunning,
+        remove = { mode ->
+            when {
+                // A second tap can arrive before the buttons are disabled.
+                isRunning -> Unit
+
+                media.mimeType !in supportedMimeTypes -> {
+                    context.showToast(message = R.string.metadata_removal_unsupported)
+                }
+
+                else -> {
+                    isRunning = true
+                    pendingMode = mode
+                    pendingMediaId = media.id
+                    writeAccess.launchWriteRequest(
+                        request = media.writeRequest(contentResolver = context.contentResolver),
+                        onGranted = removePending,
+                    )
+                }
             }
-
-            else -> context.showToast(message = R.string.metadata_removal_unsupported)
-        }
-    }
+        },
+    )
 }
 
+/** Returns the reason why the metadata could not be removed, or null when it is gone. */
 private suspend fun removeMetadata(
     handler: MediaHandler,
     media: Media,
     mode: MetadataRemovalMode,
-): Int {
-    return try {
+): Exception? {
+    val failure = try {
         handler.removeMetadata(media = media, mode = mode)
-        when (mode) {
-            MetadataRemovalMode.ALL -> R.string.metadata_removed
-            MetadataRemovalMode.LOCATION -> R.string.location_removed
-        }
-    } catch (_: UnsupportedMediaFormatException) {
-        R.string.metadata_removal_unsupported
-    } catch (exception: DamagedImageException) {
-        Log.w(TAG, "Could not remove metadata", exception)
-        R.string.metadata_removal_damaged
+        null
     } catch (exception: IOException) {
-        Log.w(TAG, "Could not remove metadata", exception)
-        R.string.metadata_removal_failed
+        exception
     } catch (exception: SecurityException) {
-        Log.w(TAG, "Could not remove metadata", exception)
-        R.string.metadata_removal_failed
+        exception
+    }
+    if (failure != null) {
+        Log.w(TAG, "Could not remove metadata", failure)
+    }
+    return failure
+}
+
+@StringRes
+private fun removalMessage(mode: MetadataRemovalMode, failure: Exception?): Int {
+    return when (failure) {
+        null -> {
+            when (mode) {
+                MetadataRemovalMode.ALL -> R.string.metadata_removed
+                MetadataRemovalMode.LOCATION -> R.string.location_removed
+            }
+        }
+
+        is UnsupportedMediaFormatException -> R.string.metadata_removal_unsupported
+        is DamagedImageException -> R.string.metadata_removal_damaged
+        else -> R.string.metadata_removal_failed
     }
 }
 
