@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisallowComposableCalls
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -271,9 +272,12 @@ fun <T : Media> MediaViewScreen(
     var groupMultiSelectMode by rememberSaveable { mutableStateOf(false) }
     var groupMultiSelectedIds by rememberSaveable { mutableStateOf(emptySet<Long>()) }
 
-    // Select first group member when swiping to a different page
+    // Select first group member when swiping to a different page. The page number also changes when
+    // the list does, but then the selected member is still in the group.
     LaunchedEffect(currentPage) {
-        selectedMemberOverrideId = null
+        if (currentGroupMembers.none { it.id == selectedMemberOverrideId }) {
+            selectedMemberOverrideId = null
+        }
         groupMultiSelectMode = false
         groupMultiSelectedIds = emptySet()
     }
@@ -288,6 +292,31 @@ fun <T : Media> MediaViewScreen(
         }
     }
 
+    // Deleting the capture date of a photo moves it anywhere in the list or into another group, but
+    // the pager finds a page only by its key and only about a hundred places away.
+    var shownMedia by rememberSaveable(mediaId) { mutableStateOf<ShownMedia?>(null) }
+
+    // Runs before the layout, unlike a launched effect, so that the pager draws no other photo.
+    DisposableEffect(mediaState.value) {
+        val page = shownMedia?.let { media ->
+            findMovedMediaPage(
+                shownMedia = media,
+                pagerItems = pagerItems,
+                groups = mediaState.value.mediaGroups,
+            )
+        }
+
+        // Interrupting a scroll would undo a swipe and stop the collector of uiEvents.
+        if (page != null && !pagerState.isScrollInProgress) {
+            selectedMemberOverrideId = page.selectedMemberId
+            // Needed for an unchanged number too: the pager would follow the key of the old page.
+            pagerState.requestScrollToPage(page = page.index)
+            currentPage = page.index
+        }
+
+        onDispose { }
+    }
+
     val currentMedia by rememberedDerivedState(
         mediaState.value,
         currentPage,
@@ -298,6 +327,16 @@ fun <T : Media> MediaViewScreen(
             currentGroupMembers.find { it.id == selectedMemberOverrideId } ?: pagerItem
         } else {
             currentGroupMembers.firstOrNull() ?: pagerItem
+        }
+    }
+
+    SideEffect {
+        val media = currentMedia
+        if (media != null) {
+            shownMedia = ShownMedia(
+                id = media.id,
+                definedTimestamp = media.definedTimestamp,
+            )
         }
     }
 

@@ -46,6 +46,7 @@ uiautomator = "2.3.0"
 composealpha = "1.11.0"
 kotlinxSerializationJson = "1.11.0"
 workRuntimeKtx = "2.11.2"
+xmpCore = "6.1.11"
 zoomimage = "1.4.0"
 lifecycleProcess = "2.10.0"
 glide-compose = "1.0.0-beta01"
@@ -121,6 +122,7 @@ onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android"
 room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
+xmpcore = { module = "com.adobe.xmp:xmpcore", version.ref = "xmpCore" }
 
 # Datastore
 datastore-prefs = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }

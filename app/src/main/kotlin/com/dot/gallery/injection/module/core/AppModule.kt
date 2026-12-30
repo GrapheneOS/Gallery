@@ -25,6 +25,7 @@ import com.dot.gallery.core.workers.MediaCopyScheduler
 import com.dot.gallery.feature_node.data.data_source.InternalDatabase
 import com.dot.gallery.feature_node.data.repository.MediaRepository
 import com.dot.gallery.feature_node.data.repository.MediaRepositoryImpl
+import com.dot.gallery.feature_node.data.repository.MetadataRemovalRepository
 import com.dot.gallery.feature_node.domain.util.EventHandler
 import com.dot.gallery.feature_node.presentation.search.SearchHelper
 import com.dot.gallery.feature_node.presentation.search.SearchHelperImpl
@@ -110,6 +111,7 @@ object AppModule {
         mediaCopyScheduler: MediaCopyScheduler,
         database: InternalDatabase,
         isolatedParser: IsolatedMetadataParser,
+        metadataRemovalRepository: MetadataRemovalRepository,
     ): MediaRepository {
         return MediaRepositoryImpl(
             context = context,
@@ -117,6 +119,7 @@ object AppModule {
             mediaCopyScheduler = mediaCopyScheduler,
             database = database,
             isolatedParser = isolatedParser,
+            metadataRemovalRepository = metadataRemovalRepository,
         )
     }
 
